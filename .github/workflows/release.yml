@@ -1,0 +1,68 @@
+name: release
+
+# Push a tag "vX.Y.Z" matching __version__ in src/tobii_adapt/__init__.py.
+# This builds the Windows installer, self-tests the built app and publishes
+# a GitHub Release, which the in-app updater picks up.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+
+      - name: Tag must match the app version
+        shell: bash
+        run: |
+          v=$(uv run python -c "import tobii_adapt; print(tobii_adapt.__version__)")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match __version__ $v"
+            exit 1
+          fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Tests
+        run: uv run pytest -q
+
+      - name: Build app (PyInstaller)
+        run: uv run pyinstaller installer/tobii_adapt.spec --noconfirm --distpath dist --workpath build
+
+      - name: Self-test the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\tobii_adapt\tobii_adapt.exe -ArgumentList '--selftest', "$PWD\selftest.json" -Wait -PassThru
+          Get-Content selftest.json
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        shell: pwsh
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:APP_VERSION" installer\tobii_adapt.iss'
+
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum "tobii_adapt-${APP_VERSION}-setup.exe" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/tobii_adapt-${APP_VERSION}-setup.exe" dist/SHA256SUMS.txt \
+            --title "tobii_adapt $APP_VERSION" --generate-notes
