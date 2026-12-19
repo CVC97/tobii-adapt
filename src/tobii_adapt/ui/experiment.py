@@ -1,0 +1,283 @@
+"""The full-screen experiment window: calibration -> ready -> stimuli -> end.
+
+Keys (operator):
+    SPACE   start recording / next stimulus (if the stimulus advances by key)
+    D       toggle the debug overlay (AOIs, gaze, dwell times); logged
+    Esc     calibration: abort; stimuli: press twice within 2 s to abort the session
+"""
+
+from __future__ import annotations
+
+import logging
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QWidget
+
+from ..datalog import SessionLog
+from ..gaze import GazeSource
+from ..stimuli import Event, GazeEngine, Session
+from .render import RenderedState
+
+log = logging.getLogger(__name__)
+
+TICK_MS = 8
+ABORT_WINDOW_US = 2_000_000
+
+
+class ExperimentWindow(QWidget):
+    def __init__(self, session: Session, states: dict[tuple[str, str], RenderedState], source: GazeSource,
+                 recorder, datalog: SessionLog, screen, calibrate: bool, debug: bool) -> None:
+        super().__init__()
+        self.session = session
+        self.states = states
+        self.source = source
+        self.recorder = recorder
+        self.log = datalog
+        self.screen_ = screen
+        self.debug = debug
+        self.screen_w, self.screen_h = next(iter(states.values())).layout.screen_w, next(iter(states.values())).layout.screen_h
+
+        self.mode = "ready"
+        self.message = ""
+        self.calibration = None
+        self.index = -1
+        self.engine: GazeEngine | None = None
+        self.current: RenderedState | None = None
+        self.stim_t0 = 0
+        self.esc_t = 0
+        self._closed = False
+
+        self.setWindowTitle("tobii_adapt")
+        self.setStyleSheet("background: black;")
+        self.setGeometry(screen.geometry())
+        if source.name == "tobii":
+            self.setCursor(Qt.CursorShape.BlankCursor)
+        if hasattr(source, "set_screen_geometry"):
+            source.set_screen_geometry(screen.geometry())
+
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(TICK_MS)
+        self.timer.timeout.connect(self._tick)
+
+        if calibrate and source.can_calibrate:
+            self._start_calibration()
+        else:
+            self._enter_ready()
+
+    # -- phases --------------------------------------------------------------
+    def _start_calibration(self) -> None:
+        from .calibration import Calibration
+
+        self.mode = "calibration"
+        self.calibration = Calibration(self.source.tracker)
+        self.calibration.changed.connect(self.update)
+        self.calibration.finished.connect(self._calibration_done)
+        self.calibration.start()
+
+    def _calibration_done(self, accepted: bool, info: dict) -> None:
+        self.log.meta["calibration"] = info
+        self.log.write_meta()
+        self.calibration = None
+        if accepted:
+            self._enter_ready()
+        else:
+            self._enter_end("Calibration aborted. Press Esc to close.", record=False)
+
+    def _enter_ready(self) -> None:
+        self.mode = "ready"
+        target = "Pro Lab recording" if self.recorder.enabled else "the session (Pro Lab disabled)"
+        self.message = f"Press SPACE to start {target}."
+        self.update()
+
+    def _start_session(self) -> None:
+        self.message = "Starting…"
+        self.repaint()
+        try:
+            self.recorder.start(f"{self.log.meta['participant']}_{self.log.dir.name}", self.screen_w, self.screen_h)
+        except Exception as e:  # noqa: BLE001
+            self.message = f"Could not start the recording:\n{e}\n\nFix this, then press SPACE to retry, Esc to quit."
+            self.update()
+            return
+        self.log.meta["prolab"] = self.recorder.info()
+        self.log.write_meta()
+        self.source.start()
+        self.source.drain()
+        t = self.source.now_us()
+        self.log.event(t, "session_start")
+        self.recorder.event(t, "SessionStart", self.session.title)
+        self.mode = "stimulus"
+        self.timer.start()
+        self._start_stimulus(0)
+
+    def _start_stimulus(self, i: int) -> None:
+        self.index = i
+        stim = self.session.stimuli[i]
+        base = self.states[(stim.id, "")]
+        self.engine = GazeEngine(stim, base.layout)
+        self.current = None
+        self.stim_t0 = self.source.now_us()
+        self.log.event(self.stim_t0, "stimulus_start", stim.id, stim.id, {"index": i})
+        self.recorder.event(self.stim_t0, "StimulusStart", stim.id)
+        self._sync_display()
+
+    def _end_stimulus(self, reason: str) -> None:
+        t = self.source.now_us()
+        stim = self.session.stimuli[self.index]
+        self._process_new_samples()
+        for ev in self.engine.finish(t):
+            self._handle(ev)
+        self.log.event(t, "stimulus_end", stim.id, stim.id, {"reason": reason})
+        self.recorder.event(t, "StimulusEnd", stim.id)
+        if self.index + 1 < len(self.session.stimuli):
+            self._start_stimulus(self.index + 1)
+        else:
+            self._enter_end("Session complete. Thank you!\n\nPress Esc to close.")
+
+    def _enter_end(self, message: str, record: bool = True) -> None:
+        self.timer.stop()
+        if record and self.mode == "stimulus":
+            self.message = "Saving…"
+            self.mode = "end"
+            self.repaint()
+            t = self.source.now_us()
+            self.log.event(t, "session_end")
+            self.recorder.event(t, "SessionEnd")
+            self.recorder.stop(t)
+            self.log.meta["prolab"] = self.recorder.info()
+            self.log.write_meta()
+            if self.recorder.errors:
+                message += "\n\nPro Lab reported errors (see meta.json):\n" + "\n".join(self.recorder.errors[:5])
+        self.source.stop()
+        self.mode = "end"
+        self.message = message + f"\n\nData: {self.log.dir}"
+        self.update()
+
+    # -- real-time loop ------------------------------------------------------
+    def _tick(self) -> None:
+        if self.mode != "stimulus":
+            return
+        self._process_new_samples()
+        now = self.source.now_us()
+        for ev in self.engine.tick(now):
+            self._handle(ev)
+        self._sync_display()
+        stim = self.session.stimuli[self.index]
+        if stim.advance == "time" and now - self.stim_t0 >= stim.advance_after_s * 1e6:
+            self._end_stimulus("time")
+        elif self.debug:
+            self.update()
+
+    def _process_new_samples(self) -> None:
+        stim_id = self.session.stimuli[self.index].id
+        for s in self.source.drain():
+            hint = self.engine.current_hint
+            self.log.gaze(s, stim_id, hint.id if hint else "")
+            for ev in self.engine.process(s):
+                self._handle(ev)
+
+    def _handle(self, ev: Event) -> None:
+        stim_id = self.session.stimuli[self.index].id
+        self.log.event(ev.t_us, ev.kind, ev.target, stim_id, ev.detail)
+        if ev.kind == "hint_show":
+            self.recorder.event(ev.t_us, "HintShown", f"{stim_id}/{ev.target}")
+        elif ev.kind == "hint_hide":
+            self.recorder.event(ev.t_us, "HintHidden", f"{stim_id}/{ev.target} ({ev.detail.get('reason', '')})")
+
+    def _sync_display(self) -> None:
+        """Show the state matching the engine (stimulus with or without hint), if it changed."""
+        stim = self.session.stimuli[self.index]
+        hint = self.engine.current_hint
+        state = self.states[(stim.id, hint.id if hint else "")]
+        if state is self.current:
+            return
+        self.current = state
+        self.repaint()  # paint now, so the timestamp below is close to the actual screen change
+        t = self.source.now_us()
+        self.recorder.show_media(state.media.name, t)
+        self.log.event(t, "display", state.media.name, stim.id)
+
+    # -- input ---------------------------------------------------------------
+    def keyPressEvent(self, e) -> None:
+        key = e.key()
+        if self.mode == "calibration" and self.calibration:
+            self.calibration.key(key)
+            return
+        if key == Qt.Key.Key_D and self.mode == "stimulus":
+            self.debug = not self.debug
+            self.log.event(self.source.now_us(), "debug_overlay", "on" if self.debug else "off")
+            self.update()
+        elif self.mode == "ready":
+            if key == Qt.Key.Key_Space:
+                self._start_session()
+            elif key == Qt.Key.Key_Escape:
+                self.close()
+        elif self.mode == "stimulus":
+            now = self.source.now_us()
+            if key == Qt.Key.Key_Space and self.session.stimuli[self.index].advance == "key":
+                self.log.event(now, "key", "space", self.session.stimuli[self.index].id)
+                self._end_stimulus("key")
+            elif key == Qt.Key.Key_Escape:
+                if now - self.esc_t < ABORT_WINDOW_US:
+                    self.log.event(now, "aborted")
+                    self.recorder.event(now, "Aborted")
+                    self._enter_end("Session aborted. Press Esc to close.")
+                else:
+                    self.esc_t = now
+        elif self.mode == "end" and key == Qt.Key.Key_Escape:
+            self.close()
+
+    def closeEvent(self, e) -> None:
+        if not self._closed:
+            self._closed = True
+            if self.mode == "stimulus":
+                self.log.event(self.source.now_us(), "aborted", "window_closed")
+                self._enter_end("Window closed.")
+            self.source.stop()
+            self.recorder.close()
+            self.log.close()
+        super().closeEvent(e)
+
+    # -- drawing -------------------------------------------------------------
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        w, h = self.width(), self.height()
+        if self.mode == "calibration" and self.calibration:
+            self.calibration.paint(p, w, h)
+            return
+        if self.mode == "stimulus" and self.current:
+            p.drawImage(QRectF(0, 0, w, h), self.current.image)
+            if self.debug:
+                self._paint_debug(p, w, h)
+            return
+        p.fillRect(0, 0, w, h, QColor(self.session.background))
+        font = QFont()
+        font.setPixelSize(max(14, h // 36))
+        p.setFont(font)
+        p.setPen(QColor("#222222"))
+        p.drawText(QRectF(w * 0.1, 0, w * 0.8, h), int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+                   self.message)
+
+    def _paint_debug(self, p: QPainter, w: int, h: int) -> None:
+        layout = self.engine.layout
+        sx, sy = w / layout.screen_w, h / layout.screen_h
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = QFont()
+        font.setPixelSize(max(11, h // 70))
+        p.setFont(font)
+        for aid, tr in self.engine.trackers.items():
+            pts = [layout.image_to_screen_px(u, v) for u, v in tr.aoi.polygon]
+            poly = QPolygonF([QPointF(x * sx, y * sy) for x, y in pts])
+            active = tr.state != tr.OUTSIDE
+            p.setPen(QPen(QColor(tr.aoi.color), 3 if active else 1.5, Qt.PenStyle.SolidLine if active else Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolygon(poly)
+            p.drawText(poly.boundingRect().topLeft() + QPointF(4, -4), f"{aid}  {tr.dwell_us / 1000:.0f} ms")
+        s = self.engine.last_sample
+        if s and s.valid:
+            p.setPen(QPen(QColor("#D55E00"), 2))
+            p.setBrush(QColor(213, 94, 0, 90))
+            p.drawEllipse(QPointF(s.x * w, s.y * h), 12, 12)
+        p.setPen(QColor("#D55E00"))
+        p.drawText(QPointF(10, h - 10), "DEBUG OVERLAY (D to hide) - not part of the recorded media")

@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import math
+import queue
+import time
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class GazeSample:
+    """One gaze sample.
+
+    t_us:  timestamp in microseconds, in the clock of the source (see GazeSource.now_us)
+    x, y:  gaze point in normalized screen coordinates (0..1, origin top-left);
+           NaN if invalid
+    valid: whether at least one eye delivered a valid gaze point
+    raw:   optional extra fields to log (e.g. per-eye data), flat dict of scalars
+    """
+
+    t_us: int
+    x: float
+    y: float
+    valid: bool
+    raw: dict | None = None
+
+    @staticmethod
+    def invalid(t_us: int) -> "GazeSample":
+        return GazeSample(t_us, math.nan, math.nan, False)
+
+
+class GazeSource:
+    """Base class. Sources push samples into a thread-safe queue; the app
+    drains it from the GUI thread (see :meth:`drain`).
+
+    Sources may produce samples from another thread (the Tobii SDK calls back
+    on its own thread), so nothing here touches Qt.
+    """
+
+    name = "base"
+
+    def __init__(self) -> None:
+        self._queue: "queue.SimpleQueue[GazeSample]" = queue.SimpleQueue()
+
+    # -- clock ------------------------------------------------------------
+    def now_us(self) -> int:
+        """Current time in the same clock as the samples' ``t_us``."""
+        return time.monotonic_ns() // 1000
+
+    # -- lifecycle --------------------------------------------------------
+    def start(self) -> None:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        raise NotImplementedError
+
+    def info(self) -> dict:
+        """Metadata written to the session log."""
+        return {"source": self.name}
+
+    # -- capabilities -------------------------------------------------------
+    @property
+    def can_calibrate(self) -> bool:
+        return False
+
+    # -- data -------------------------------------------------------------
+    def push(self, sample: GazeSample) -> None:
+        self._queue.put(sample)
+
+    def drain(self) -> list[GazeSample]:
+        out = []
+        try:
+            while True:
+                out.append(self._queue.get_nowait())
+        except queue.Empty:
+            pass
+        return out

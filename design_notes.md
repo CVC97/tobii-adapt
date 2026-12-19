@@ -1,0 +1,110 @@
+# Design notes: tobii_adapt
+
+Gaze-adaptive learning materials: while a student works on a physics task,
+real-time eye-tracking data triggers hints. Tobii Pro Lab records the session
+in parallel, so the usual analysis workflow stays available.
+
+Status: prototype, version 0.1.0. Last updated: 2026-12-19.
+
+---
+
+## 1. Decisions
+
+| # | Decision | Why |
+|---|----------|-----|
+| D1 | **Hardware: Tobii Pro Fusion** (screen-based) | Available in the group. |
+| D2 | **Pro Lab project type: External Presenter.** Our app shows the stimuli and reports to Pro Lab what was on screen and when. | We keep Pro Lab's analysis (AOIs, heatmaps, metrics) for media Pro Lab knows. A Screen Recording project would only give a video. |
+| D3 | **Our app reads gaze directly through the Tobii Pro SDK** (`tobii-research`), alongside Pro Lab. | Pro Lab has no real-time gaze output for us. Several clients can connect to a Pro tracker at the same time. |
+| D4 | **Our app does the calibration** (Pro SDK screen-based calibration). | In the External Presenter workflow the presenting app calibrates. The calibration is stored on the tracker, so Pro Lab's recording uses it too. |
+| D5 | **Every screen state is its own Pro Lab medium.** "Stimulus without hint" and "stimulus with hint X" are rendered as separate full-screen images, uploaded with their AOIs, and switched on Pro Lab's timeline. | Pro Lab maps gaze onto the medium it believes is visible. If a hint were drawn over the image without telling Pro Lab, gaze on the hint would count as gaze on whatever is underneath. |
+| D6 | **First stimulus: one image with AOIs; dwell on an AOI triggers a hint.** | Simplest case that runs the whole pipeline end to end. More stimulus types come later. |
+| D7 | **Stimuli are data, not code.** One folder per stimulus with an image and a `stimulus.yaml` (AOIs, hints, trigger rules); a `session.yaml` lists them in order. | New stimuli or tuning need no programming and no new release logic. |
+| D8 | **The app writes its own log** (gaze, AOI visits, hint decisions, displayed media, app version, config copy) independently of Pro Lab. | Evaluating the adaptive logic needs to know what the algorithm saw and decided. Pro Lab doesn't store that. |
+| D9 | **Gaze sources behind one interface:** Tobii, mouse (development), replay of a recorded `gaze.csv`. | Development happens on Linux without a tracker; replay allows tuning triggers on real data. |
+| D10 | **Python 3.10 + PySide6 (Qt).** | `tobii-research` only ships wheels for CPython 3.10 (checked Dec 2026, v2.1.0). Qt gives precise full-screen rendering and packages well. PsychoPy was avoided because it packages badly. |
+| D11 | **Windows installer built by GitHub Actions** (PyInstaller one-folder build, then Inno Setup), triggered by a tag `vX.Y.Z`. CI also self-tests the built `.exe`. | Lab PC runs Windows (Pro Lab is Windows-only); development is on Linux. |
+| D12 | **In-app updates from GitHub Releases**, offered only at startup and only after confirmation. The download is verified against `SHA256SUMS.txt`, then the installer runs silently. "Install from file…" exists for offline PCs. | Easy updates on the lab PC, without ever updating mid-session. |
+| D13 | **Per-user installation** (no admin rights). | Updates work on lab PCs without IT involvement. |
+
+## 2. Architecture
+
+```
+            ┌──────────────────────────── lab PC (Windows) ────────────────────────────┐
+            │                                                                           │
+ Pro Fusion ──USB──► Tobii runtime ──► Pro Lab (External Presenter project, Record tab)  │
+            │              │                      ▲  WebSocket API (localhost:8080):    │
+            │              │ Pro SDK              │  participant, media + AOIs,         │
+            │              ▼                      │  start/stop, stimulus & custom      │
+            │        tobii_adapt ─────────────────┘  events                             │
+            │   gaze ─► engine (AOI dwell → hints) ─► display ─► session log (CSV/JSON) │
+            └───────────────────────────────────────────────────────────────────────────┘
+```
+
+Code layout (`src/tobii_adapt/`):
+
+| Module | Role |
+|---|---|
+| `gaze/` | `GazeSource` interface; `TobiiSource`, `MouseSource`, `ReplaySource` |
+| `stimuli/model.py` | Load and validate `session.yaml` and `stimulus.yaml` |
+| `stimuli/layout.py` | Converts between screen, pixel and image coordinates (letterboxing) |
+| `stimuli/engine.py` | Real-time logic: AOI dwell tracking and hint triggering (pure Python, unit-tested) |
+| `prolab/` | Pro Lab API client and recorder (keepalive, clock sync, async event sending) |
+| `ui/render.py` | Renders every screen state once to an image, used for display, the log and Pro Lab |
+| `ui/calibration.py` | Calibration screen via the Pro SDK, with a result plot |
+| `ui/experiment.py` | Full-screen window: calibration, then ready, then stimuli, then end |
+| `ui/launcher.py` | Start dialog and update UI |
+| `updater.py` | GitHub Releases check, download, verification, installer launch |
+| `datalog.py` | Session folder: `meta.json`, `gaze.csv`, `events.csv`, `media/`, `config/` |
+
+### Session flow
+
+1. Start dialog: participant, session file, gaze source, Pro Lab on/off, screen.
+2. Render all screen states at the screen's physical resolution and save them to the session folder.
+3. Pro Lab: find or create the participant, upload media (only if not already there; the name contains a content hash), add AOIs.
+4. Calibration (Tobii only), with a result plot. Accept, recalibrate or abort.
+5. "Press SPACE to start": checks that Pro Lab is `ready`, syncs clocks, starts the recording.
+6. Stimuli. Each ~8 ms tick: drain gaze samples, update the engine, log, switch the displayed state if a hint appeared or disappeared, and send the media change and a custom event to Pro Lab.
+7. End: close the last media segment, stop and finalize the recording, write the log.
+
+### Dwell and hint rules (engine)
+
+- Gaze inside an AOI accumulates dwell time. Sample gaps are capped at 50 ms, so dropped samples don't count as dwell.
+- Leaving for at most `grace_ms` (default 150) keeps the dwell; the time outside isn't counted. Leaving for longer resets it.
+- Invalid samples (blinks, lost tracking) pause the dwell clock.
+- A hint fires when the dwell on its AOI reaches `dwell_ms`. `once: true` (default) means once per stimulus; with `once: false` it is re-armed after gaze has left the AOI.
+- Only one hint is visible at a time; a new one replaces the current one. Optional `hide_after_s`.
+- Gaze is the average of both valid eyes. No fixation filter yet (see 4).
+
+### Timing
+
+- All app timestamps use the Tobii SDK system clock (`tr.get_system_time_stamp()`, µs), the same clock as the gaze samples.
+- Offset to Pro Lab's clock: measured when the recording starts. The round trip with the smallest RTT out of 7 is used; offset and RTT are stored in `meta.json`.
+- Hint events carry the time of the deciding sample. Display changes are timestamped right after the repaint. Hint latency is roughly tracker latency + ≤ 8 ms tick + rendering + monitor; **not measured yet.**
+
+## 3. Open questions (to settle with the team or check on the lab PC)
+
+1. **Pro Lab license edition:** does ours include External Presenter projects?
+2. **Check the External Presenter workflow on the real setup:** state `ready` in the Record tab, AOI import via the API (`AddAois`), media naming, gap-free timeline, and that our calibration is used for Pro Lab's recording.
+3. **Tobii Pro SDK license:** check that shipping the SDK's binaries inside our installer is allowed for internal research use. Also check whether the Fusion needs a license key for SDK use (we believe not).
+4. **Repository public or private?** Stimuli (test items) would be public in a public repo. A private repo means the updater needs a read-only token on the lab PC (`TOBII_ADAPT_GITHUB_TOKEN`).
+5. **Is the lab PC online?** If not, use "Install from file…".
+6. **Code signing:** unsigned installers trigger Windows SmartScreen warnings. Ask IT whether they're allowed, or whether a signing certificate is available.
+7. **Version freeze:** fix one app version per study and note it in the protocol. Each session's `meta.json` records the version.
+8. **Which gaze patterns count as "wrong"?** The rules in the example stimulus are placeholders, not validated indicators. This is the research question.
+
+## 4. Next steps
+
+- [ ] Run the example session on the lab PC with the Fusion and Pro Lab; check the recording in Pro Lab's Analyze tab.
+- [ ] Measure the end-to-end hint latency (for example, photodiode or high-speed camera); set Pro Lab's `screen_latency` accordingly (currently 10 ms).
+- [ ] Add a calibration **validation** step (accuracy and precision in degrees), plus a head-position guide (Pro SDK user position guide).
+- [ ] Replace raw dwell with an online fixation filter (I-VT) where useful.
+- [ ] Participant answers (text or multiple choice) as part of a stimulus, logged and sent to Pro Lab.
+- [ ] More stimulus types, for example multi-page tasks, or hints triggered by gaze sequences between AOIs.
+- [ ] An analysis script that reads `events.csv` and `gaze.csv` across sessions.
+
+## 5. References
+
+- Tobii Pro SDK (Python): <https://developer.tobiipro.com/python.html>
+- Tobii Pro Lab API (External Presenter): documented in the Pro Lab user manual and API documentation
+- Titta toolbox (Niehorster et al.), including the reference Pro Lab client `TalkToProLab`: <https://github.com/marcus-nystrom/Titta>
+- Madsen, Rouinfar, Larson, Loschky & Rebello (2013). Can short duration visual cues influence students' reasoning and eye movements in physics problems? *Phys. Rev. ST Phys. Educ. Res.* 9, 020104.

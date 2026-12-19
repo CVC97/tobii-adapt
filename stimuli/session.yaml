@@ -1,0 +1,21 @@
+# A session: the stimuli shown, in order, plus shared settings.
+# Each entry is a folder next to this file containing stimulus.yaml.
+
+title: Example session
+
+background: "#FFFFFF"
+
+# Defaults for all stimuli (each stimulus.yaml can override them)
+defaults:
+  advance: key     # SPACE ends a stimulus; or {after_s: 60}
+  grace_ms: 150    # gaze may leave an AOI this long without breaking a dwell
+  dwell_ms: 500    # used when a hint trigger does not set dwell_ms
+
+hint_style:
+  background: "#FFF4CC"
+  border: "#B8860B"
+  text_color: "#1A1A1A"
+  font_size: 0.026  # fraction of screen height
+
+stimuli:
+  - example_xt_graph

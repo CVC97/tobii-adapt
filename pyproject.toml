@@ -1,0 +1,36 @@
+[project]
+name = "tobii-adapt"
+dynamic = ["version"]
+description = "Gaze-adaptive learning materials: real-time hints driven by Tobii eye-tracking, recorded via Tobii Pro Lab (External Presenter)."
+readme = "README.md"
+# tobii-research only ships wheels for CPython 3.10 (checked 2026-12, v2.1.0).
+# Dev and release builds use the same version so that what we test is what we ship.
+requires-python = "==3.10.*"
+dependencies = [
+    "PySide6>=6.6",
+    "PyYAML>=6.0",
+    "websocket-client>=1.7",
+    "tobii-research>=2.0; platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+]
+
+[project.scripts]
+tobii-adapt = "tobii_adapt.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pyinstaller>=6.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/tobii_adapt/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tobii_adapt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
