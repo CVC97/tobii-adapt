@@ -9,12 +9,15 @@
 # Image: 1672 x 941 px. Pixel values below are image pixels.
 # Medusa_A.png = ChatGPT redraw of Medusa3.png (minimal dress, serpent tail) with the
 # original hidden Perseus pasted back (region x 1272-1462, y 462-652, soft edge).
+# Medusa_A6.png = Medusa_A.png with the face in the shield replaced by Perseus' head
+# from a ChatGPT version (mirrored, winged helmet, contrast matched to the old face;
+# changed pixels only within x 1306-1340, y 525-572, inside the shield rim).
 # Eyes and shield sit at the same pixels as in Medusa3.png, so the AOIs carry over.
 # Rough scale: on a 24" 1920x1080 screen at 65 cm, 1 deg of visual angle
 # is ~36 image px (~0.022 of image width).
 
 id: medusa
-image: Medusa_A.png
+image: Medusa_A6.png
 
 # How the stimulus ends: "key" (operator/participant presses SPACE) or {after_s: 60}
 advance: key
