@@ -10,6 +10,13 @@ resolution. The same images are
 
 So Pro Lab sees exactly what the participant saw, and its AOI analysis lines
 up with the AOIs the app uses for triggering.
+
+Exception: a hint text may contain the placeholder ``{time}`` (seconds from
+stimulus onset to the hint trigger). That value is only known during the
+session, so the pre-rendered image (and the Pro Lab medium) shows
+TIME_PLACEHOLDER instead, and the screen gets a live copy of the hint box
+with the real value (see ``render_live_hint``). Only the text inside the
+hint box differs; the hint box is its own AOI either way.
 """
 
 from __future__ import annotations
@@ -24,6 +31,19 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from ..datalog import safe_name
 from ..prolab import MediaSpec
 from ..stimuli import Hint, HintStyle, Layout, Session, Stimulus
+
+
+TIME_FIELD = "{time}"
+TIME_PLACEHOLDER = "--"
+
+
+def hint_text(hint: Hint, time_s: float | None = None) -> str:
+    """The hint text with {time} filled in (or the placeholder if time_s is None)."""
+    return hint.text.replace(TIME_FIELD, TIME_PLACEHOLDER if time_s is None else f"{time_s:.1f}")
+
+
+def is_live(hint: Hint | None) -> bool:
+    return hint is not None and TIME_FIELD in hint.text
 
 
 @dataclass
@@ -55,7 +75,17 @@ def render_state(stimulus: Stimulus, hint: Hint | None, layout: Layout, backgrou
     return out
 
 
-def draw_hint(p: QPainter, hint: Hint, layout: Layout, style: HintStyle) -> None:
+def render_live_hint(base: QImage, hint: Hint, layout: Layout, style: HintStyle, time_s: float) -> QImage:
+    """Stimulus-only image plus the hint box with {time} filled in. Fast: no image scaling."""
+    out = base.copy()
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    draw_hint(p, hint, layout, style, hint_text(hint, time_s))
+    p.end()
+    return out
+
+
+def draw_hint(p: QPainter, hint: Hint, layout: Layout, style: HintStyle, text: str | None = None) -> None:
     x, y, w, h = layout.image_box_to_screen_px(hint.box)
     rect = QRectF(x, y, w, h)
     radius = 0.05 * min(w, h)
@@ -69,7 +99,7 @@ def draw_hint(p: QPainter, hint: Hint, layout: Layout, style: HintStyle) -> None
     pad = 0.6 * font.pixelSize()
     p.drawText(rect.adjusted(pad, pad, -pad, -pad),
                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap),
-               hint.text)
+               hint_text(hint) if text is None else text)
 
 
 def pro_lab_aois(stimulus: Stimulus, hint: Hint | None, layout: Layout) -> list[dict]:

@@ -8,12 +8,14 @@ Dwell rules
 * Gaze in an AOI accumulates dwell time (sample-to-sample time, capped at
   MAX_STEP_US so dropped samples do not count as long dwell).
 * Gaze may leave the AOI for up to ``grace_ms`` (noise, small saccades)
-  without resetting the dwell. Time spent outside does not count.
+  without resetting the dwell. Time spent outside does not count. An AOI
+  may set its own ``grace_ms``; otherwise the stimulus-wide value applies.
 * Invalid samples (blinks, lost tracking) pause the dwell clock: they
   neither add dwell time nor count toward leaving.
 * A hint fires when the dwell on its AOI reaches ``dwell_ms``. With
   ``once: false`` it is re-armed after gaze has properly left the AOI.
 * Only one hint is visible at a time; a new one replaces the current one.
+* A ``final`` hint (e.g. game over) disarms all hints once it is shown.
 """
 
 from __future__ import annotations
@@ -89,9 +91,12 @@ class GazeEngine:
     def __init__(self, stimulus: Stimulus, layout: Layout) -> None:
         self.stimulus = stimulus
         self.layout = layout
-        grace_us = int(stimulus.grace_ms * 1000)
-        self.trackers = {a.id: AoiTracker(a, grace_us) for a in stimulus.aois}
+        self.trackers = {
+            a.id: AoiTracker(a, int((stimulus.grace_ms if a.grace_ms is None else a.grace_ms) * 1000))
+            for a in stimulus.aois
+        }
         self.armed = {h.id: True for h in stimulus.hints}
+        self.ended = False  # set once a final hint has been shown
         self.current_hint: Hint | None = None
         self.hint_shown_t = 0
         self.last_sample: GazeSample | None = None
@@ -106,7 +111,7 @@ class GazeEngine:
 
         # Re-arm repeatable hints once gaze has left their AOI.
         for h in self.stimulus.hints:
-            if not h.once and not self.armed[h.id] and self.trackers[h.aoi].state == AoiTracker.OUTSIDE:
+            if not self.ended and not h.once and not self.armed[h.id] and self.trackers[h.aoi].state == AoiTracker.OUTSIDE:
                 self.armed[h.id] = True
 
         for h in self.stimulus.hints:
@@ -114,6 +119,10 @@ class GazeEngine:
             if self.armed[h.id] and tr.state != AoiTracker.OUTSIDE and tr.dwell_us >= h.dwell_ms * 1000:
                 self.armed[h.id] = False
                 events += self._show(h, s.t_us, {"aoi": h.aoi, "dwell_ms": round(tr.dwell_us / 1000, 1)})
+                if h.final:
+                    self.ended = True
+                    self.armed = dict.fromkeys(self.armed, False)
+                    break
         events += self.tick(s.t_us)
         return events
 

@@ -3,16 +3,42 @@ from pathlib import Path
 import pytest
 
 from tobii_adapt.stimuli import Aoi, ConfigError, load_session
+from tobii_adapt.stimuli.model import load_stimulus
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_bundled_session_loads():
-    s = load_session(ROOT / "stimuli" / "session.yaml")
-    assert s.stimuli[0].id == "example_xt_graph"
-    st = s.stimuli[0]
+def test_bundled_sessions_load():
+    files = sorted((ROOT / "stimuli").glob("*.yaml"))
+    assert files
+    for f in files:
+        s = load_session(f)
+        assert s.stimuli
+        for st in s.stimuli:
+            assert all(h.aoi in {a.id for a in st.aois} for h in st.hints)
+
+
+def test_instructions_stimulus_loads():
+    st = load_stimulus(ROOT / "stimuli" / "instructions")
+    assert st.aois == () and st.hints == () and st.advance == "key"
+
+
+def test_example_stimulus_loads():
+    st = load_stimulus(ROOT / "stimuli" / "example_xt_graph")
     assert {a.id for a in st.aois} >= {"y_axis", "point_t4"}
-    assert all(h.aoi in {a.id for a in st.aois} for h in st.hints)
+
+
+def test_medusa_stimulus_loads():
+    st = load_stimulus(ROOT / "stimuli" / "medusa")
+    eyes, shield = st.aoi("medusa_eyes"), st.aoi("perseus_shield")
+    assert eyes.contains(792 / 1672, 307 / 941) and eyes.contains(845 / 1672, 307 / 941)  # both eye glows
+    assert shield.contains(1324 / 1672, 548 / 941)  # shield centre
+    assert not shield.contains(1324 / 1672, 498 / 941)  # Perseus' helmet, above the shield
+    assert eyes.grace_ms > st.grace_ms > shield.grace_ms
+    hints = {h.id: h for h in st.hints}
+    assert hints["lost"].aoi == "medusa_eyes" and hints["won"].aoi == "perseus_shield"
+    assert hints["lost"].final and hints["won"].final
+    assert hints["lost"].dwell_ms < hints["won"].dwell_ms
 
 
 def test_polygon_contains():
@@ -58,3 +84,21 @@ def test_missing_image(tmp_path):
     p = _write(tmp_path, "id: s1\nimage: missing.png\n")
     with pytest.raises(ConfigError, match="image not found"):
         load_session(p)
+
+
+def test_aoi_grace_and_final_hint(tmp_path):
+    p = _write(tmp_path, """
+id: s1
+image: img.png
+aois: [{id: a, rect: [0, 0, 0.5, 0.5], grace_ms: 900}, {id: b, rect: [0.5, 0.5, 0.5, 0.5]}]
+hints: [{id: h, text: hi, box: [0, 0, 0.1, 0.1], trigger: {aoi: a}, final: true}]
+""")
+    st = load_session(p).stimuli[0]
+    assert st.aoi("a").grace_ms == 900 and st.aoi("b").grace_ms is None
+    assert st.hints[0].final
+
+
+def test_default_session_file_exists():
+    from tobii_adapt import paths
+
+    assert paths.default_session_file().is_file()

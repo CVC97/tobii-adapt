@@ -34,7 +34,8 @@ Session data goes to `~/Documents/tobii_adapt/sessions/<participant>_<time>/`
 ## Making stimuli
 
 A stimulus is a folder in `stimuli/` with an image and a `stimulus.yaml`; add
-it to `stimuli/session.yaml`. Coordinates are **normalized to the image** (0..1, origin top-left):
+it to a session file such as `stimuli/medusa.yaml` (the default the launcher
+offers). Coordinates are **normalized to the image** (0..1, origin top-left):
 
 ```yaml
 id: my_task

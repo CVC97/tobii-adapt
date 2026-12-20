@@ -16,8 +16,8 @@ def stim(*hints, grace_ms=100):
     return Stimulus("s", Path("."), Path("img.png"), (BOX, OTHER), tuple(hints), grace_ms=grace_ms)
 
 
-def hint(id="h", aoi="box", dwell_ms=300, once=True, hide_after_s=None):
-    return Hint(id, "text", (0.7, 0.1, 0.2, 0.1), aoi, dwell_ms, once, hide_after_s)
+def hint(id="h", aoi="box", dwell_ms=300, once=True, hide_after_s=None, final=False):
+    return Hint(id, "text", (0.7, 0.1, 0.2, 0.1), aoi, dwell_ms, once, hide_after_s, final)
 
 
 def feed(engine, pattern, t0=0):
@@ -130,3 +130,32 @@ def test_letterboxed_layout_hit_test():
     e3 = GazeEngine(stim(), layout)
     ev3, _ = feed(e3, [((0.5, (60 + 0.39 * 1080) / 1200), 2)])
     assert ("aoi_enter", "box") not in kinds(ev3)
+
+
+def test_per_aoi_grace_overrides_stimulus_grace():
+    long_box = Aoi("box", BOX.polygon, grace_ms=500)
+    st = Stimulus("s", Path("."), Path("img.png"), (long_box, OTHER), (hint(dwell_ms=300),), grace_ms=100)
+    # 200 ms outside would reset with the stimulus grace (100 ms), but not with the AOI's 500 ms
+    ev, _ = feed(GazeEngine(st, LAYOUT), [(IN, 16), (OUT, 20), (IN, 16)])
+    assert ("hint_show", "h") in kinds(ev)
+    ev, _ = feed(GazeEngine(stim(hint(dwell_ms=300), grace_ms=100), LAYOUT), [(IN, 16), (OUT, 20), (IN, 16)])
+    assert ("hint_show", "h") not in kinds(ev)
+
+
+def test_final_hint_blocks_all_later_hints():
+    e = GazeEngine(stim(hint("lost", "box", 100, final=True), hint("won", "other", 100, once=False)), LAYOUT)
+    ev, _ = feed(e, [(IN, 15), ((0.1, 0.1), 30), (OUT, 10), ((0.1, 0.1), 30)])
+    k = kinds(ev)
+    assert k.count(("hint_show", "lost")) == 1
+    assert ("hint_show", "won") not in k
+    assert e.current_hint.id == "lost"
+
+
+def test_hint_text_time_placeholder():
+    import pytest
+
+    render = pytest.importorskip("tobii_adapt.ui.render")
+    h = Hint("h", "You lasted {time} s.", (0, 0, 0.1, 0.1), "box")
+    assert render.hint_text(h) == "You lasted -- s."
+    assert render.hint_text(h, 12.345) == "You lasted 12.3 s."
+    assert render.is_live(h) and not render.is_live(hint()) and not render.is_live(None)

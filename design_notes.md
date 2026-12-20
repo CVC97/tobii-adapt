@@ -16,7 +16,7 @@ Status: prototype, version 0.1.0. Last updated: 2026-12-19.
 | D2 | **Pro Lab project type: External Presenter.** Our app shows the stimuli and reports to Pro Lab what was on screen and when. | We keep Pro Lab's analysis (AOIs, heatmaps, metrics) for media Pro Lab knows. A Screen Recording project would only give a video. |
 | D3 | **Our app reads gaze directly through the Tobii Pro SDK** (`tobii-research`), alongside Pro Lab. | Pro Lab has no real-time gaze output for us. Several clients can connect to a Pro tracker at the same time. |
 | D4 | **Our app does the calibration** (Pro SDK screen-based calibration). | In the External Presenter workflow the presenting app calibrates. The calibration is stored on the tracker, so Pro Lab's recording uses it too. |
-| D5 | **Every screen state is its own Pro Lab medium.** "Stimulus without hint" and "stimulus with hint X" are rendered as separate full-screen images, uploaded with their AOIs, and switched on Pro Lab's timeline. | Pro Lab maps gaze onto the medium it believes is visible. If a hint were drawn over the image without telling Pro Lab, gaze on the hint would count as gaze on whatever is underneath. |
+| D5 | **Every screen state is its own Pro Lab medium.** "Stimulus without hint" and "stimulus with hint X" are rendered as separate full-screen images, uploaded with their AOIs, and switched on Pro Lab's timeline. One exception: a `{time}` placeholder in a hint text is filled in live on screen, while the Pro Lab medium shows `--` there (see "Dwell and hint rules"). | Pro Lab maps gaze onto the medium it believes is visible. If a hint were drawn over the image without telling Pro Lab, gaze on the hint would count as gaze on whatever is underneath. The `{time}` exception only changes text inside the hint box, which is its own AOI, so gaze mapping is unaffected. |
 | D6 | **First stimulus: one image with AOIs; dwell on an AOI triggers a hint.** | Simplest case that runs the whole pipeline end to end. More stimulus types come later. |
 | D7 | **Stimuli are data, not code.** One folder per stimulus with an image and a `stimulus.yaml` (AOIs, hints, trigger rules); a `session.yaml` lists them in order. | New stimuli or tuning need no programming and no new release logic. |
 | D8 | **The app writes its own log** (gaze, AOI visits, hint decisions, displayed media, app version, config copy) independently of Pro Lab. | Evaluating the adaptive logic needs to know what the algorithm saw and decided. Pro Lab doesn't store that. |
@@ -69,10 +69,12 @@ Code layout (`src/tobii_adapt/`):
 ### Dwell and hint rules (engine)
 
 - Gaze inside an AOI accumulates dwell time. Sample gaps are capped at 50 ms, so dropped samples don't count as dwell.
-- Leaving for at most `grace_ms` (default 150) keeps the dwell; the time outside isn't counted. Leaving for longer resets it.
+- Leaving for at most `grace_ms` (default 150) keeps the dwell; the time outside isn't counted. Leaving for longer resets it. An AOI can set its own `grace_ms`: a long grace lets separate short glances add up (strict, e.g. "don't look here"), a short one makes only one continuous look count (e.g. "really found it").
 - Invalid samples (blinks, lost tracking) pause the dwell clock.
 - A hint fires when the dwell on its AOI reaches `dwell_ms`. `once: true` (default) means once per stimulus; with `once: false` it is re-armed after gaze has left the AOI.
 - Only one hint is visible at a time; a new one replaces the current one. Optional `hide_after_s`.
+- `final: true` on a hint (e.g. game won or lost) disarms all hints once it is shown, so nothing can replace it for the rest of the stimulus.
+- `{time}` in a hint text is replaced by the seconds from stimulus onset (first display) to the deciding sample, e.g. "You lasted {time} s.". The value is also logged as `time_s` on the `hint_show` event, and the displayed text as `live_text` on the `display` event. Pro Lab's pre-rendered medium shows `--` there, because the value is unknown before the session.
 - Gaze is the average of both valid eyes. No fixation filter yet (see 4).
 
 ### Timing

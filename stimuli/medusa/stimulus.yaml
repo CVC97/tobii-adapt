@@ -1,0 +1,61 @@
+# Stimulus: Medusa (search game)
+# Find Perseus' shield (hidden in the ruins, right of centre) without meeting
+# Medusa's gaze. Whichever hint fires first ends the game (final: true).
+# {time} in a hint text is replaced by the seconds from stimulus onset to the
+# trigger (also logged as time_s in events.csv); Pro Lab's copy of that medium shows "--".
+#
+# All coordinates are normalized to the image (0..1, origin top-left).
+#   rect: [x, y, width, height]     polygon: [[x, y], [x, y], ...]
+# Image: 1672 x 941 px. Pixel values below are image pixels.
+# Rough scale: on a 24" 1920x1080 screen at 65 cm, 1 deg of visual angle
+# is ~36 image px (~0.022 of image width).
+
+id: medusa
+image: Medusa3.png
+
+# How the stimulus ends: "key" (operator/participant presses SPACE) or {after_s: 60}
+advance: key
+
+aois:
+  # Both glowing eyes plus ~0.8 deg margin (tracker error), including the
+  # bridge of the nose. Glow: x 784-853, y 303-311 px. AOI: x 755-883, y 275-340 px.
+  # Long grace: short glances within 1 s of each other add up.
+  - id: medusa_eyes
+    rect: [0.4516, 0.2922, 0.0766, 0.0691]
+    color: "#D55E00"
+    grace_ms: 1000
+
+  # Round bronze shield held by Perseus. Rim: x 1298-1351, y 521-576 px,
+  # centre (1324.5, 548.5), radius ~27 px. AOI: circle (16-gon) of radius 40 px,
+  # i.e. ~0.35 deg margin beyond the rim.
+  # Short grace: bridges tracker noise, but separate passes do not add up.
+  - id: perseus_shield
+    polygon: [[0.8161, 0.5829], [0.8143, 0.5992], [0.8091, 0.6129], [0.8013, 0.6222],
+              [0.7922, 0.6254], [0.783, 0.6222], [0.7752, 0.6129], [0.7701, 0.5992],
+              [0.7682, 0.5829], [0.7701, 0.5666], [0.7752, 0.5528], [0.783, 0.5436],
+              [0.7922, 0.5404], [0.8013, 0.5436], [0.8091, 0.5528], [0.8143, 0.5666]]
+    color: "#009E73"
+    grace_ms: 100
+
+# Hint box: over the rock at the lower left, clear of both AOIs.
+hints:
+  - id: lost
+    text: |-
+      GAME OVER: Medusa turned you into stone.
+      You lasted {time} s.
+    box: [0.03, 0.78, 0.36, 0.17]
+    trigger:
+      aoi: medusa_eyes
+      dwell_ms: 200      # about one short fixation; a saccade passing through (~30-50 ms) does not count
+    once: true
+    final: true
+
+  - id: won
+    text: >-
+      Perseus has been found! It took you {time} s.
+    box: [0.03, 0.78, 0.36, 0.17]
+    trigger:
+      aoi: perseus_shield
+      dwell_ms: 1000     # several consecutive fixations: deliberate inspection, not a passing glance
+    once: true
+    final: true

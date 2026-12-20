@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QWidget
 from ..datalog import SessionLog
 from ..gaze import GazeSource
 from ..stimuli import Event, GazeEngine, Session
-from .render import RenderedState
+from .render import RenderedState, hint_text, is_live, render_live_hint
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +44,9 @@ class ExperimentWindow(QWidget):
         self.index = -1
         self.engine: GazeEngine | None = None
         self.current: RenderedState | None = None
+        self.live_image = None  # hint with {time} filled in, painted instead of current.image
         self.stim_t0 = 0
+        self.onset_t: int | None = None  # first display of the current stimulus (Tobii clock, µs)
         self.esc_t = 0
         self._closed = False
 
@@ -117,6 +119,8 @@ class ExperimentWindow(QWidget):
         base = self.states[(stim.id, "")]
         self.engine = GazeEngine(stim, base.layout)
         self.current = None
+        self.live_image = None
+        self.onset_t = None
         self.stim_t0 = self.source.now_us()
         self.log.event(self.stim_t0, "stimulus_start", stim.id, stim.id, {"index": i})
         self.recorder.event(self.stim_t0, "StimulusStart", stim.id)
@@ -179,9 +183,12 @@ class ExperimentWindow(QWidget):
 
     def _handle(self, ev: Event) -> None:
         stim_id = self.session.stimuli[self.index].id
-        self.log.event(ev.t_us, ev.kind, ev.target, stim_id, ev.detail)
+        detail = ev.detail
         if ev.kind == "hint_show":
-            self.recorder.event(ev.t_us, "HintShown", f"{stim_id}/{ev.target}")
+            detail = {**detail, "time_s": round(self._elapsed_s(ev.t_us), 3)}
+        self.log.event(ev.t_us, ev.kind, ev.target, stim_id, detail)
+        if ev.kind == "hint_show":
+            self.recorder.event(ev.t_us, "HintShown", f"{stim_id}/{ev.target} after {detail['time_s']:.3f} s")
         elif ev.kind == "hint_hide":
             self.recorder.event(ev.t_us, "HintHidden", f"{stim_id}/{ev.target} ({ev.detail.get('reason', '')})")
 
@@ -193,10 +200,23 @@ class ExperimentWindow(QWidget):
         if state is self.current:
             return
         self.current = state
+        detail = {}
+        self.live_image = None
+        if is_live(hint):
+            base = self.states[(stim.id, "")]
+            time_s = self._elapsed_s(self.engine.hint_shown_t)
+            self.live_image = render_live_hint(base.image, hint, base.layout, self.session.hint_style, time_s)
+            detail = {"live_text": hint_text(hint, time_s)}
         self.repaint()  # paint now, so the timestamp below is close to the actual screen change
         t = self.source.now_us()
+        if self.onset_t is None:
+            self.onset_t = t
         self.recorder.show_media(state.media.name, t)
-        self.log.event(t, "display", state.media.name, stim.id)
+        self.log.event(t, "display", state.media.name, stim.id, detail)
+
+    def _elapsed_s(self, t_us: int) -> float:
+        """Seconds since the current stimulus first appeared on screen."""
+        return (t_us - (self.stim_t0 if self.onset_t is None else self.onset_t)) / 1e6
 
     # -- input ---------------------------------------------------------------
     def keyPressEvent(self, e) -> None:
@@ -247,7 +267,7 @@ class ExperimentWindow(QWidget):
             self.calibration.paint(p, w, h)
             return
         if self.mode == "stimulus" and self.current:
-            p.drawImage(QRectF(0, 0, w, h), self.current.image)
+            p.drawImage(QRectF(0, 0, w, h), self.live_image or self.current.image)
             if self.debug:
                 self._paint_debug(p, w, h)
             return

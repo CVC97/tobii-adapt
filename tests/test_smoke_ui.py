@@ -49,7 +49,10 @@ def test_full_run(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "make_source", lambda kind, **kw: source)
     monkeypatch.setattr(app_mod.QMessageBox, "critical", lambda *a: pytest.fail(f"error dialog: {a}"))
 
-    cfg = RunConfig(participant="T01", session_path=str(ROOT / "stimuli" / "session.yaml"),
+    # Own session file, so the test does not depend on what the bundled session files list.
+    session_file = tmp_path / "session.yaml"
+    session_file.write_text(f"title: Smoke test\nstimuli:\n  - {(ROOT / 'stimuli' / 'example_xt_graph').as_posix()}\n")
+    cfg = RunConfig(participant="T01", session_path=str(session_file),
                     source="mouse", prolab=False, calibrate=False)
     win = app_mod.prepare_run(cfg)
     assert win is not None
@@ -84,3 +87,43 @@ def test_full_run(qapp, tmp_path, monkeypatch):
     assert any(r["hint"] == "value_vs_slope" for r in gaze)
     assert len(list((session_dir / "media").glob("*.png"))) == 3
     assert (session_dir / "config" / "example_xt_graph.stimulus.yaml").is_file()
+
+
+def test_medusa_game_shows_time(qapp, tmp_path, monkeypatch):
+    """Instructions -> Medusa; finding the shield shows the live hint with the elapsed time."""
+    monkeypatch.setenv("TOBII_ADAPT_DATA", str(tmp_path))
+    source = ScriptedSource()
+    monkeypatch.setattr(app_mod, "make_source", lambda kind, **kw: source)
+    monkeypatch.setattr(app_mod.QMessageBox, "critical", lambda *a: pytest.fail(f"error dialog: {a}"))
+
+    session_file = tmp_path / "session.yaml"
+    session_file.write_text("title: Medusa test\nstimuli:\n"
+                            + "".join(f"  - {(ROOT / 'stimuli' / n).as_posix()}\n" for n in ("instructions", "medusa")))
+    cfg = RunConfig(participant="T02", session_path=str(session_file), source="mouse", prolab=False, calibrate=False)
+    win = app_mod.prepare_run(cfg)
+    win.show()
+    QTest.keyClick(win, Qt.Key.Key_Space)  # start -> instructions
+    assert win.session.stimuli[win.index].id == "instructions"
+    QTest.keyClick(win, Qt.Key.Key_Space)  # -> medusa
+    assert win.session.stimuli[win.index].id == "medusa"
+    assert win.live_image is None
+
+    # Look at the shield centre long enough (dwell 1000 ms).
+    layout = win.engine.layout
+    px, py = layout.image_to_screen_px(1324 / 1672, 548 / 941)
+    source.dwell(px / layout.screen_w, py / layout.screen_h, ms=1200)
+    QTest.qWait(100)
+    assert win.engine.current_hint.id == "won"
+    assert win.live_image is not None
+
+    QTest.keyClick(win, Qt.Key.Key_Space)  # -> end
+    session_dir = win.log.dir
+    win.close()
+
+    events = list(csv.DictReader(open(session_dir / "events.csv")))
+    shown = next(e for e in events if e["kind"] == "hint_show")
+    time_s = json.loads(shown["detail"])["time_s"]
+    assert 0.9 < time_s < 2.0
+    live = [json.loads(e["detail"]).get("live_text") for e in events if e["kind"] == "display"]
+    assert any(t and "--" not in t and "It took you" in t for t in live)
+    assert not any(e["kind"] == "hint_show" and e["target"] == "lost" for e in events)

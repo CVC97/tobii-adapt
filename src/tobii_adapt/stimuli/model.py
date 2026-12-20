@@ -26,6 +26,7 @@ class Aoi:
     id: str
     polygon: tuple[Point, ...]  # image-normalized vertices; rects are stored as 4 vertices
     color: str = "#E69F00"
+    grace_ms: float | None = None  # overrides the stimulus-wide grace_ms for this AOI
 
     def contains(self, u: float, v: float) -> bool:
         """Point-in-polygon (ray casting). (u, v) in image-normalized coordinates."""
@@ -52,6 +53,7 @@ class Hint:
     dwell_ms: float = 500.0
     once: bool = True  # if False, the hint can fire again after gaze has left the AOI
     hide_after_s: float | None = None  # None: stays until the stimulus ends or another hint replaces it
+    final: bool = False  # once shown, no other hint can fire for the rest of the stimulus (e.g. game over)
 
 
 @dataclass(frozen=True)
@@ -139,7 +141,8 @@ def load_stimulus(folder: Path, defaults: dict | None = None) -> Stimulus:
                 raise ConfigError(f"{w}: polygon needs at least 3 points")
         else:
             raise ConfigError(f"{w}: needs 'rect: [x, y, w, h]' or 'polygon: [[x, y], ...]'")
-        aois.append(Aoi(aid, poly, str(a.get("color", "#E69F00"))))
+        grace = a.get("grace_ms")
+        aois.append(Aoi(aid, poly, str(a.get("color", "#E69F00")), None if grace is None else float(grace)))
     aoi_ids = [a.id for a in aois]
     if len(set(aoi_ids)) != len(aoi_ids):
         raise ConfigError(f"{where}: duplicate AOI ids")
@@ -161,6 +164,7 @@ def load_stimulus(folder: Path, defaults: dict | None = None) -> Stimulus:
                 dwell_ms=float(trig.get("dwell_ms", defaults.get("dwell_ms", 500))),
                 once=bool(h.get("once", True)),
                 hide_after_s=None if hide is None else float(hide),
+                final=bool(h.get("final", False)),
             )
         )
     hint_ids = [h.id for h in hints]

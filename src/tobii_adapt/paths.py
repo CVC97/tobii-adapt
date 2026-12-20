@@ -20,7 +20,7 @@ def bundle_dir() -> Path:
 
 
 def default_session_file() -> Path:
-    return bundle_dir() / "stimuli" / "session.yaml"
+    return bundle_dir() / "stimuli" / "medusa.yaml"
 
 
 def data_dir() -> Path:
