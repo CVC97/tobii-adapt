@@ -5,4 +5,4 @@
 __version__ = "0.1.0"
 
 # GitHub repository used by the updater ("owner/name"). Set this once the repo exists.
-GITHUB_REPO = "OWNER/tobii_adapt"
+GITHUB_REPO = "CVC97/tobii-adapt"
