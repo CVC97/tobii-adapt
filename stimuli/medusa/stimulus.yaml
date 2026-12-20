@@ -7,11 +7,14 @@
 # All coordinates are normalized to the image (0..1, origin top-left).
 #   rect: [x, y, width, height]     polygon: [[x, y], [x, y], ...]
 # Image: 1672 x 941 px. Pixel values below are image pixels.
+# Medusa_A.png = ChatGPT redraw of Medusa3.png (minimal dress, serpent tail) with the
+# original hidden Perseus pasted back (region x 1272-1462, y 462-652, soft edge).
+# Eyes and shield sit at the same pixels as in Medusa3.png, so the AOIs carry over.
 # Rough scale: on a 24" 1920x1080 screen at 65 cm, 1 deg of visual angle
 # is ~36 image px (~0.022 of image width).
 
 id: medusa
-image: Medusa3.png
+image: Medusa_A.png
 
 # How the stimulus ends: "key" (operator/participant presses SPACE) or {after_s: 60}
 advance: key
