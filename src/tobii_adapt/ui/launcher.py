@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, paths, updater
-from ..stimuli.model import session_title
+from ..stimuli.model import is_adaptive, session_title
+from ..study import GROUPS
 
 SOURCES = [("tobii", "Tobii eye tracker"), ("webcam", "Webcam (for playing, inaccurate)"),
            ("mouse", "Mouse (development)"), ("replay", "Replay a gaze.csv")]
@@ -23,6 +24,7 @@ SOURCES = [("tobii", "Tobii eye tracker"), ("webcam", "Webcam (for playing, inac
 class RunConfig:
     participant: str = ""
     session_path: str = ""
+    group: str = ""  # one of study.GROUPS, for sessions with gaze-triggered hints
     source: str = "tobii"
     replay_path: str = ""
     prolab: bool = True
@@ -61,6 +63,15 @@ class Launcher(QDialog):
             self.session.addItem(session_title(path), str(path))
         self._select_session(cfg.session_path or str(paths.default_session_file()))
         form.addRow("Session", self._with_button(self.session, self._browse_session))
+
+        self.group = QComboBox()
+        self.group.addItem("Please choose…", "")
+        for key, (_, label) in GROUPS.items():
+            self.group.addItem(label, key)
+        self.group.setCurrentIndex(max(0, self.group.findData(cfg.group)))
+        self.session.currentIndexChanged.connect(self._update_group)
+        form.addRow("Group", self.group)
+        self._update_group()
 
         self.source = QComboBox()
         for key, label in SOURCES:
@@ -162,6 +173,10 @@ class Launcher(QDialog):
         if path:
             edit.setText(path)
 
+    def _update_group(self) -> None:
+        """Only sessions with gaze-triggered hints have groups."""
+        self.group.setEnabled(is_adaptive(self.session.currentData()))
+
     def _update_enabled(self) -> None:
         kind = self.source.currentData()
         self.replay_row.setEnabled(kind == "replay")
@@ -173,12 +188,16 @@ class Launcher(QDialog):
         if not pid:
             QMessageBox.warning(self, "Missing participant", "Please enter a participant ID.")
             return
+        if self.group.isEnabled() and not self.group.currentData():
+            QMessageBox.warning(self, "Missing group", "This session has gaze-triggered hints. Please choose a group.")
+            return
         if self.source.currentData() == "replay" and not Path(self.replay.text()).is_file():
             QMessageBox.warning(self, "Missing replay file", "Please choose a gaze.csv to replay.")
             return
         self.cfg = RunConfig(
             participant=pid,
             session_path=self.session.currentData(),
+            group=self.group.currentData() if self.group.isEnabled() else "",
             source=self.source.currentData(),
             replay_path=self.replay.text().strip(),
             prolab=self.prolab.isChecked() and self.source.currentData() != "webcam",

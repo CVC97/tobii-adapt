@@ -4,7 +4,7 @@ Gaze-adaptive learning materials: while a student works on a physics task,
 real-time eye-tracking data triggers hints. Tobii Pro Lab records the session
 in parallel, so the usual analysis workflow stays available.
 
-Status: prototype. Last updated: 2026-12-21.
+Status: prototype, first working version of the study (section 3). Last updated: 2026-12-22.
 
 ---
 
@@ -29,6 +29,11 @@ Status: prototype. Last updated: 2026-12-21.
 | D15 | **Score = mean of (cos 4θ + 1) / 2** over saccades within the vector field, always shown with the horizontal / vertical / oblique shares. | 0..1 without an arbitrary angle cutoff. The shares are needed because horizontal scanning alone gives 1. |
 | D16 | **Optional feedback phase:** SPACE freezes the evaluation and shows a box (e.g. the score); SPACE continues. It is a separate Pro Lab medium, with `--` in place of the live values. | Pro Lab's timeline must stay gap-free, and gaze on the box must not count as gaze on the field. |
 | D17 | **Webcam as an optional gaze source, for playing only** (EyeTrax). AOIs are widened at run time by a tolerance that belongs to the gaze source, not to the stimulus. Not in the installer, no Pro Lab, no sessions with a score. | One `stimulus.yaml` for all devices. Webcam gaze is off by 1-3°, too much for data collection. |
+| D18 | **Study as two sessions** (learning, transfer) with the same participant ID, not one. | Each start calibrates, so the tracker is recalibrated before the transfer. Medusa and divergence stay as they are. |
+| D19 | **Fixed viewing time, answer afterwards on a separate screen.** | With self-paced tasks a KG1 participant could finish before the partner's hint is due, and time on task would differ between groups. |
+| D20 | **One check per task at a fixed time, not a sliding window.** Consequence: hints always start at about the same time, so yoking mainly transfers *which* tasks get one. | A sliding window would also fire for people who have finished comparing and just wait. |
+| D21 | **The highlight shows only the direction:** one row or column, same look every time, fixed per task. | It must reveal neither component nor sign. Its position is balanced across the signs. |
+| D22 | **The trigger check runs and is logged in all groups.** | Shows how often a KG1 hint was needed, and what KG2 would have received. |
 
 ## 2. Architecture
 
@@ -53,6 +58,7 @@ Code layout (`src/tobii_adapt/`):
 | `stimuli/layout.py` | Converts between screen, pixel and image coordinates (letterboxing) |
 | `stimuli/engine.py` | Real-time logic: AOI dwell tracking and hint triggering (pure Python, unit-tested) |
 | `stimuli/saccades.py` | Online fixation/saccade detection (I-VT) and the axis-alignment score |
+| `study.py` | Groups, task order, yoking (which IG session a KG1 participant gets) |
 | `stimuli/smoothing.py` | Smooths jittery webcam gaze without blurring eye movements |
 | `prolab/` | Pro Lab API client and recorder (keepalive, clock sync, async event sending) |
 | `ui/render.py` | Renders every screen state once to an image, used for display, the log and Pro Lab |
@@ -61,7 +67,7 @@ Code layout (`src/tobii_adapt/`):
 | `ui/experiment.py` | Full-screen window: calibration, then ready, then stimuli, then end |
 | `ui/launcher.py` | Start dialog and update UI |
 | `updater.py` | GitHub Releases check, download, verification, installer launch |
-| `datalog.py` | Session folder: `meta.json`, `gaze.csv`, `events.csv`, `media/`, `config/` |
+| `datalog.py` | Session folder: `meta.json`, `gaze.csv`, `events.csv`, `answers.csv`, `media/`, `config/` |
 
 ### Session flow
 
@@ -108,31 +114,89 @@ Code layout (`src/tobii_adapt/`):
 - Offset to Pro Lab's clock: measured when the recording starts. The round trip with the smallest RTT out of 7 is used; offset and RTT are stored in `meta.json`.
 - Hint events carry the time of the deciding sample. Display changes are timestamped right after the repaint. Hint latency is roughly tracker latency + ≤ 8 ms tick + rendering + monitor; **not measured yet.**
 
-## 3. Open questions (to settle with the team or check on the lab PC)
+## 3. Study: partial derivatives
+
+Question: how often do students determine the sign of partial derivatives correctly in *new* vector fields,
+after practising with gaze-adaptive help (IG), with the same help on another person's schedule (KG1, yoked)
+or without help (KG2)?
+
+### Assumptions in this version
+
+None of these are based on data. They are set in the session files, unless noted.
+
+| Setting | Value | Reasoning |
+|---|---|---|
+| Viewing time per field | 20 s | Guess; 12 tasks take about 5 minutes. |
+| Gaze check | 8 s after onset | Reading the question takes about 1.5 s; leaves 12 s, 7 s of them after the highlight. |
+| Too few saccades | < 8 horizontal (∂x), < 6 vertical (∂y) | Simulation below. |
+| Minimum valid gaze | 50 % | Otherwise no decision and no highlight: lost tracking looks like missing saccades. |
+| Highlight duration | 5 s | Enough to scan 8 arrows once or twice. |
+| Counted saccade | at least 1.5°, within ±22.5° of the axis | Neighbouring arrows are about 2.4° apart. |
+| IG session usable as partner | at most 2 of 12 tasks without a decision | In `study.py`. |
+
+Simulated viewers (`tools/simulate_trigger.py`, 120 Hz, 0.15° noise, 5 % data loss), share of tasks with a highlight:
+
+| Viewer | ∂x (< 8) | ∂y (< 6) |
+|---|---|---|
+| 70 % of jumps along the asked axis | 0 % | 0 % |
+| 35 % | 4 % | 9 % |
+| none on purpose, habit only (45 % horizontal, 20 % vertical) | 48 % | 88 % |
+
+Even with separate thresholds, ∂x tasks trigger less often: horizontal scanning out of habit cannot be told apart from
+comparing on purpose. Real viewers also look at the question and the axes more often, so expect more highlights than here.
+
+### Work package: thresholds from gaze data
+
+1. Record the learning session without help (KG2) with some students; the check is logged anyway.
+2. Recompute the check for other times and thresholds, separately for ∂x and ∂y, with the app's own saccade detection.
+3. Choose by a criterion fixed beforehand (e.g. at most 20 % of tasks solved correctly get a highlight) and test it on
+   people not used for choosing.
+4. Set the highlight duration: at least the time people need to scan a row or column.
+5. Freeze values and app version. These recordings do not belong to the main study.
+
+### Items
+
+- All fields are linear, so each derivative has one sign everywhere. The generator checks this and that typical mix-ups
+  (wrong direction, wrong component, component's sign instead of its change in about half of the tasks) lead to another answer.
+- Inverting x flips the direction *and* the component: ∂x Fx and ∂y Fy keep their sign. Inverted axes are therefore only
+  used for ∂x Fy and ∂y Fx, rotated axes for the rest. Every axes task has a different answer if the axes are ignored.
+- Polar fields cover a quarter circle, because around a full circle no component can keep increasing.
+
+### Not done yet
+
+- Random assignment to groups. The operator chooses the group and sees it.
+- Phase 01 (introduction, pretest?) and the wording of the instruction pages, which are drafts. They do not mention the
+  highlight, as KG2 never sees one.
+- KG1 needs the IG session folders on the same PC.
+- *Replay* of a learning session does not match: the task order is random and answer times vary.
+
+## 4. Open questions (to settle with the team or check on the lab PC)
 
 1. **Pro Lab license edition:** does ours include External Presenter projects?
-2. **Check the External Presenter workflow on the real setup:** state `ready` in the Record tab, AOI import via the API (`AddAois`), media naming, gap-free timeline, and that our calibration is used for Pro Lab's recording.
+2. **External Presenter workflow on the real setup:** a first test with the Fusion and Pro Lab on 2026-12-21 worked without problems. To check in detail: state `ready` in the Record tab, AOI import via the API (`AddAois`), media naming, gap-free timeline, and that our calibration is used for Pro Lab's recording.
 3. **Tobii Pro SDK license:** check that shipping the SDK's binaries inside our installer is allowed for internal research use. Also check whether the Fusion needs a license key for SDK use (we believe not).
 4. **Repository public or private?** Stimuli (test items) would be public in a public repo. A private repo means the updater needs a read-only token on the lab PC (`TOBII_ADAPT_GITHUB_TOKEN`).
 5. **Is the lab PC online?** If not, use "Install from file…".
 6. **Code signing:** unsigned installers trigger Windows SmartScreen warnings. Ask IT whether they're allowed, or whether a signing certificate is available.
 7. **Version freeze:** fix one app version per study and note it in the protocol. Each session's `meta.json` records the version.
-8. **Which gaze patterns count as "wrong"?** The rules in the example stimulus are placeholders, not validated indicators. This is the research question.
+8. **Which gaze patterns count as "wrong"?** For the study see section 3. The rules in the example stimulus are placeholders, not validated indicators. This is the research question.
 
-## 4. Next steps
+## 5. Next steps
 
-- [ ] Run the example session on the lab PC with the Fusion and Pro Lab; check the recording in Pro Lab's Analyze tab.
+- [x] First run on the lab PC with the Fusion and Pro Lab (2026-12-21).
+- [ ] Run IG and then KG1 of the learning session on the lab PC; compare the highlight times in both `answers.csv`.
+- [ ] Thresholds from gaze data (section 3).
 - [ ] Measure the end-to-end hint latency (for example, photodiode or high-speed camera); set Pro Lab's `screen_latency` accordingly (currently 10 ms).
 - [ ] Add a calibration **validation** step (accuracy and precision in degrees), plus a head-position guide (Pro SDK user position guide).
 - [ ] Compare the app's fixations with Pro Lab's for the same recording.
 - [ ] Record experts and novices on the divergence session; check whether score or vertical share separate them.
 - [ ] Then: hints triggered by the score (`trigger: {metric: ..., below: ..., min_saccades: ...}`).
 - [ ] Replace raw dwell with an online fixation filter (I-VT) where useful.
-- [ ] Participant answers (text or multiple choice) as part of a stimulus, logged and sent to Pro Lab.
+- [x] Participant answers (three options), logged and sent to Pro Lab.
 - [ ] More stimulus types, for example multi-page tasks, or hints triggered by gaze sequences between AOIs.
 - [ ] An analysis script that reads `events.csv` and `gaze.csv` across sessions.
 
-## 5. References
+## 6. References
 
 - Tobii Pro SDK (Python): <https://developer.tobiipro.com/python.html>
 - Tobii Pro Lab API (External Presenter): documented in the Pro Lab user manual and API documentation

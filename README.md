@@ -28,6 +28,8 @@ Session data goes to `~/Documents/tobii_adapt/sessions/<participant>_<time>/`
 | `meta.json` | App version, settings, screen, tracker, calibration, Pro Lab info and errors |
 | `gaze.csv` | Every gaze sample, with the stimulus and hint on screen at the time |
 | `events.csv` | Stimulus start/end, AOI enter/exit with dwell, hint show/hide, displayed media, keys; with a metric also every fixation, saccade and the final score (`metric_result`) |
+| `answers.csv` | Sessions with tasks: one row per task with answer, correctness, answer time, hint start/end and the trigger decision |
+| `hint_schedule.json` | Complete IG sessions: the hints as shown, for the yoked KG1 partner |
 | `media/` | The exact screen images shown (also uploaded to Pro Lab) |
 | `config/` | Copies of the session and stimulus YAML files used |
 
@@ -50,6 +52,30 @@ A ring shows where the webcam thinks you are looking: an area counts as soon as 
 ring touches it. If the ring is clearly off, restart and calibrate again.
 Images are processed on your computer and never stored. On first use, the face
 model is downloaded from Google.
+
+## The study: partial derivatives
+
+Two sessions, run one after the other with the **same participant ID**:
+
+1. **Partielle Ableitungen 1: Lernphase**: 12 Cartesian fields. Choose the group in the start dialog (or `--group`):
+   - **IG**: a row or column is highlighted if the gaze shows too few saccades along the axis of the derivative.
+   - **KG1**: the same highlights, at the same times and in the same task order, as a randomly drawn IG participant.
+   - **KG2**: no highlights.
+2. **Partielle Ableitungen 2: Transfer**: 12 fields with inverted or rotated axes, then 12 in polar coordinates, without help. The same for everyone.
+
+Each task: fixation cross, field for a fixed time, then the answer with **1** (negative), **2** (zero) or **3** (positive) and SPACE to confirm.
+
+A KG1 participant needs a finished IG session that nobody else has used, made on the same PC with the same
+stimuli, settings and gaze source. Otherwise the app says so and does not start.
+To try it with the mouse, run IG first, then KG1 with another participant ID:
+
+```bash
+uv run python -m tobii_adapt --session stimuli/partial_derivatives_1_learning.yaml --group IG --debug
+```
+
+The times and thresholds are at the top of `stimuli/partial_derivatives_1_learning.yaml`. They are **assumptions**, not
+based on gaze data. `tools/simulate_trigger.py` shows how often artificial viewers would get a highlight.
+The fields and instruction pages come from `tools/make_partial_derivative_stimuli.py`.
 
 ## Making stimuli
 
@@ -105,6 +131,23 @@ While the feedback box is shown, gaze is logged (marked `feedback`) but not scor
 The detection works in degrees of visual angle. Set `viewing_distance_cm` in the session
 file (default 65); the screen width comes from the tracker's display setup, or from the
 monitor. `meta.json` records the values used (`visual_angle`).
+
+### Gaze trigger, highlight and task
+
+These parts belong together (example: `stimuli/partial_derivatives/learn_*`):
+
+```yaml
+image: field.png                            # needs a transparent background for highlights
+task: {quantity: dFx_dy, correct: positive} # adds fixation cross and answer screen; negative | zero | positive
+metrics:
+  - {id: comparisons, type: axis_saccades, aoi: field, axis: vertical}  # or horizontal, radial, azimuthal (with center)
+hints:
+  - id: cue
+    highlight: [0.48, 0.19, 0.05, 0.74]     # band behind the image, instead of box and text
+    trigger: {metric: comparisons}          # after_s, fewer_than, min_valid, hide_after_s: see defaults.gaze_trigger
+```
+
+The session file needs an `answer` section. A stimulus with a gaze trigger must have a fixed viewing time.
 
 ## On the lab PC
 

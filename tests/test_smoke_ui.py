@@ -198,7 +198,8 @@ def test_launcher_lists_bundled_sessions(qapp, tmp_path):
 
     dlg = Launcher(RunConfig(participant="T04"), auto_check_updates=False)
     names = [dlg.session.itemText(i) for i in range(dlg.session.count())]
-    assert names == ["Medusa", "Divergenz von Vektorfeldern"]
+    assert names == ["Medusa", "Divergenz von Vektorfeldern",
+                     "Partielle Ableitungen 1: Lernphase", "Partielle Ableitungen 2: Transfer"]
     assert dlg.session.currentText() == "Medusa"
     dlg.session.setCurrentIndex(1)
     dlg._accept()

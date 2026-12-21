@@ -21,8 +21,22 @@ Dwell rules
 * Only one hint is visible at a time; a new one replaces the current one.
 * A ``final`` hint (e.g. game over) disarms all hints once it is shown.
 
-Metrics (see saccades.py) get the same samples. They report events but do not
-trigger hints yet.
+Metrics (see saccades.py) get the same samples and report events.
+
+Gaze-triggered hints
+--------------------
+A hint with a ``metric`` is checked once, ``after_s`` after the stimulus
+appeared (``onset_us``): it is needed if there were fewer than ``fewer_than``
+saccades along the metric's axis. If less than ``min_valid`` of that time has
+valid gaze there is no decision (and no hint), because lost tracking would look
+like missing saccades. ``hint_mode`` says what happens then:
+
+* "adaptive": the hint is shown if needed.
+* "yoked":    hints follow ``schedule``, whatever the gaze does.
+* "none":     no hints.
+
+The check itself always runs and is logged (``hint_decision``), so all groups
+can be compared on who would have needed the hint. AOI hints ignore the mode.
 """
 
 from __future__ import annotations
@@ -32,8 +46,8 @@ from dataclasses import dataclass, field
 
 from ..gaze.base import GazeSample
 from .layout import Layout
-from .model import Aoi, Hint, Stimulus
-from .saccades import DEFAULT_VELOCITY_DEG_S, Fixation, SaccadeAlignment
+from .model import Aoi, Hint, Metric, Stimulus
+from .saccades import DEFAULT_VELOCITY_DEG_S, AxisSaccades, Fixation, SaccadeAlignment
 from .smoothing import GazeSmoother
 
 MAX_STEP_US = 50_000
@@ -42,9 +56,18 @@ MAX_STEP_US = 50_000
 @dataclass(frozen=True)
 class Event:
     t_us: int
-    kind: str  # aoi_enter | aoi_exit | hint_show | hint_hide | fixation | saccade | metric_result
+    kind: str  # aoi_enter | aoi_exit | hint_decision | hint_show | hint_hide | fixation | saccade | metric_result
     target: str  # AOI, hint or metric id
     detail: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ScheduledHint:
+    """A hint shown to someone else, in ms after the stimulus appeared on their screen."""
+
+    hint: str
+    start_ms: float
+    end_ms: float
 
 
 class AoiTracker:
@@ -101,7 +124,10 @@ class AoiTracker:
 class GazeEngine:
     def __init__(self, stimulus: Stimulus, layout: Layout, px_per_deg: float = 40.0,
                  velocity_deg_s: float = DEFAULT_VELOCITY_DEG_S, tolerance_px: float = 0.0,
-                 max_step_us: int = MAX_STEP_US, smoother: GazeSmoother | None = None) -> None:
+                 max_step_us: int = MAX_STEP_US, smoother: GazeSmoother | None = None,
+                 hint_mode: str = "adaptive", schedule: tuple[ScheduledHint, ...] = ()) -> None:
+        if hint_mode not in ("adaptive", "yoked", "none"):
+            raise ValueError(f"unknown hint mode {hint_mode!r}")
         self.stimulus = stimulus
         self.layout = layout
         self.tolerance_px = tolerance_px
@@ -110,10 +136,15 @@ class GazeEngine:
             a.id: AoiTracker(a, int((stimulus.grace_ms if a.grace_ms is None else a.grace_ms) * 1000), max_step_us)
             for a in stimulus.aois
         }
-        self.metrics = {
-            m.id: SaccadeAlignment(self._inside(m.aoi), px_per_deg, velocity_deg_s, m.min_saccade_deg, m.window)
-            for m in stimulus.metrics
-        }
+        self.metrics = {m.id: self._make_metric(m, px_per_deg, velocity_deg_s) for m in stimulus.metrics}
+        self.hint_mode = hint_mode
+        self.schedule = list(schedule) if hint_mode == "yoked" else []
+        self.onset_us: int | None = None  # set when the stimulus is on screen; earlier gaze is not evaluated
+        self.max_step_us = max_step_us
+        self.valid_us = 0  # time with valid gaze since onset
+        self.decisions: dict[str, dict] = {}  # hint id -> result of the check
+        self._last_t: int | None = None
+        self._hide_t: int | None = None
         self.armed = {h.id: True for h in stimulus.hints}
         self.ended = False  # set once a final hint has been shown
         self.current_hint: Hint | None = None
@@ -123,6 +154,11 @@ class GazeEngine:
     def process(self, s: GazeSample) -> list[Event]:
         g = self.last_sample = self.smoother(s) if self.smoother else s
         events: list[Event] = []
+        if self.onset_us is not None and s.t_us < self.onset_us:
+            return events
+        if s.valid and self._last_t is not None:
+            self.valid_us += max(0, min(s.t_us - self._last_t, self.max_step_us))
+        self._last_t = s.t_us
         for tracker in self.trackers.values():
             hit = self._hit(tracker.aoi, g) if g.valid else None
             events += tracker.update(s.t_us, hit)
@@ -132,10 +168,12 @@ class GazeEngine:
 
         # Re-arm repeatable hints once gaze has left their AOI.
         for h in self.stimulus.hints:
-            if not self.ended and not h.once and not self.armed[h.id] and self.trackers[h.aoi].state == AoiTracker.OUTSIDE:
+            if not h.metric and not self.ended and not h.once and not self.armed[h.id] and self.trackers[h.aoi].state == AoiTracker.OUTSIDE:
                 self.armed[h.id] = True
 
         for h in self.stimulus.hints:
+            if h.metric:
+                continue
             tr = self.trackers[h.aoi]
             if self.armed[h.id] and tr.state != AoiTracker.OUTSIDE and tr.dwell_us >= h.dwell_ms * 1000:
                 self.armed[h.id] = False
@@ -148,12 +186,33 @@ class GazeEngine:
         return events
 
     def tick(self, t: int) -> list[Event]:
-        """Time-based changes (hint timeouts). Call regularly even without samples."""
-        h = self.current_hint
-        if h and h.hide_after_s is not None and t - self.hint_shown_t >= h.hide_after_s * 1e6:
+        """Time-based changes (gaze checks, schedule, hint timeouts). Call regularly even without samples."""
+        events: list[Event] = []
+        if self.current_hint and self._hide_t is not None and t >= self._hide_t:
+            events.append(Event(t, "hint_hide", self.current_hint.id, {"reason": "timeout"}))
             self.current_hint = None
-            return [Event(t, "hint_hide", h.id, {"reason": "timeout"})]
-        return []
+        if self.onset_us is None:
+            return events
+        for h in self.stimulus.hints:
+            if h.metric and h.id not in self.decisions and t - self.onset_us >= h.after_s * 1e6:
+                events += self._decide(h, t)
+        while self.schedule and t - self.onset_us >= self.schedule[0].start_ms * 1000:
+            item = self.schedule.pop(0)
+            h = next(h for h in self.stimulus.hints if h.id == item.hint)
+            events += self._show(h, t, {"trigger": "schedule"}, self.onset_us + round(item.end_ms * 1000))
+        return events
+
+    def _decide(self, h: Hint, t: int) -> list[Event]:
+        valid = min(1.0, self.valid_us / max(1, t - self.onset_us))
+        count = self.metrics[h.metric].matching_now()
+        needed = None if valid < h.min_valid else count < h.fewer_than
+        d = {"needed": needed, "matching": count, "fewer_than": h.fewer_than, "valid_share": round(valid, 3),
+             "mode": self.hint_mode}
+        self.decisions[h.id] = d
+        events = [Event(t, "hint_decision", h.id, d)]
+        if needed and self.hint_mode == "adaptive":
+            events += self._show(h, t, {"trigger": "gaze"})
+        return events
 
     def finish(self, t: int) -> list[Event]:
         events: list[Event] = []
@@ -166,6 +225,13 @@ class GazeEngine:
             events.append(Event(t, "hint_hide", self.current_hint.id, {"reason": "stimulus_end"}))
             self.current_hint = None
         return events
+
+    def _make_metric(self, m: Metric, px_per_deg: float, velocity_deg_s: float) -> SaccadeAlignment:
+        if m.type == "axis_saccades":
+            center = self.layout.image_to_screen_px(*m.center) if m.center else None
+            return AxisSaccades(self._inside(m.aoi), px_per_deg, m.axis, center, velocity_deg_s,
+                                m.min_saccade_deg, m.window)
+        return SaccadeAlignment(self._inside(m.aoi), px_per_deg, velocity_deg_s, m.min_saccade_deg, m.window)
 
     def _hit(self, aoi: Aoi, s: GazeSample) -> bool:
         if aoi.contains(*self.layout.screen_norm_to_image(s.x, s.y)):
@@ -193,12 +259,16 @@ class GazeEngine:
                     "counted": f.counted, "rejected": f.rejected}))
         return out
 
-    def _show(self, h: Hint, t: int, detail: dict) -> list[Event]:
+    def _show(self, h: Hint, t: int, detail: dict, hide_t: int | None = None) -> list[Event]:
+        """hide_t: end time; by default the hint's hide_after_s counts."""
         events = []
         if self.current_hint is not None:
             events.append(Event(t, "hint_hide", self.current_hint.id, {"reason": "replaced"}))
         self.current_hint = h
         self.hint_shown_t = t
+        if hide_t is None and h.hide_after_s is not None:
+            hide_t = t + round(h.hide_after_s * 1e6)
+        self._hide_t = hide_t
         events.append(Event(t, "hint_show", h.id, detail))
         return events
 

@@ -14,6 +14,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--participant", default="", help="prefill the participant ID")
     p.add_argument("--session", default="", help="session YAML file (default: bundled example)")
+    p.add_argument("--group", choices=["IG", "KG1", "KG2"], default="",
+                   help="study group (only for sessions with gaze-triggered hints)")
     p.add_argument("--source", choices=["tobii", "mouse", "webcam", "replay"], default=None,
                    help="gaze source (default: tobii in the installed app, mouse when run from source)")
     p.add_argument("--replay", default="", help="gaze.csv to replay (with --source replay)")
@@ -122,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = RunConfig(
         participant=args.participant,
         session_path=args.session,
+        group=args.group,
         source=source,
         replay_path=args.replay,
         prolab=not args.no_prolab and source == "tobii",
@@ -146,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         app.exec()
         if args.start:
             return 0
-        cfg.participant = ""  # next run: new participant
+        cfg.participant = cfg.group = ""  # next run: new participant
 
 
 if __name__ == "__main__":

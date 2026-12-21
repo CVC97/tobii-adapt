@@ -10,7 +10,7 @@ from dataclasses import asdict
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
-from . import paths
+from . import paths, study
 from .datalog import SessionLog
 from .gaze import make_source
 from .prolab import NullRecorder, ProLabRecorder
@@ -34,6 +34,9 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
                              "please use an eye tracker.")
         source = make_source(cfg.source, path=cfg.replay_path) if cfg.source == "replay" else make_source(cfg.source)
 
+        plan = study.make_plan(session, cfg.group, paths.sessions_dir(), cfg.participant, source.name)
+        session = plan.session  # tasks in the order of this participant
+
         screen = QApplication.screens()[cfg.screen]
         dpr = screen.devicePixelRatio()
         screen_w = round(screen.geometry().width() * dpr)
@@ -53,6 +56,8 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
                              "viewing_distance_cm": session.viewing_distance_cm, "px_per_deg": round(px_per_deg, 2)},
             "gaze_source": {**source.info(), "fixation_velocity_deg_s": source.fixation_velocity_deg_s},
         })
+        if session.adaptive:
+            datalog.meta["study"] = plan.info()
         _copy_config(session, datalog)
         datalog.write_meta()
 
@@ -81,7 +86,7 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
         progress.close()
 
         return ExperimentWindow(session, states, source, recorder, datalog, screen, cfg.calibrate, cfg.debug,
-                                px_per_deg)
+                                px_per_deg, plan)
     except Exception as e:  # noqa: BLE001
         log.exception("Setup failed")
         for cleanup in (recorder and recorder.close, source and source.stop):

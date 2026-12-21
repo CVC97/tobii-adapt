@@ -1,0 +1,49 @@
+# Study, part 1: learning phase. 12 Cartesian vector fields, each partial derivative with each sign once.
+# Groups (start dialog): IG gets the highlight when needed, KG1 the highlights of an IG participant, KG2 none.
+# Part 2 is partial_derivatives_2_transfer.yaml. Background: design_notes.md.
+#
+# The times and thresholds below are ASSUMPTIONS, not yet based on gaze data (thresholds: tools/simulate_trigger.py). Any change to this file or the
+# stimuli makes earlier IG sessions unusable as partners for KG1.
+
+title: "Partielle Ableitungen 1: Lernphase"
+
+background: "#FFFFFF"
+viewing_distance_cm: 65     # eye - screen; converts pixels to degrees of visual angle
+
+fixation_cross_s: 1.0       # before every task
+shuffle_tasks: true         # new random order for each IG/KG2 participant; KG1 takes over the partner's order
+
+defaults:
+  advance: {after_s: 20}    # viewing time per field, the same for everyone
+  min_saccade_deg: 1.5      # shorter saccades do not count; neighbouring arrows are ~2.4 deg apart
+  gaze_trigger:
+    after_s: 8              # when the gaze is checked, once per field
+    fewer_than:             # highlight if there were fewer saccades than this along the derivative's axis
+      horizontal: 8         # d/dx; higher, because horizontal saccades are more common anyway
+      vertical: 6           # d/dy
+    min_valid: 0.5          # no decision (and no highlight) with less valid gaze than this
+    hide_after_s: 5         # how long the highlight stays
+
+hint_style:
+  highlight: "#FFE08A"
+
+answer:
+  prompt: "Welches Vorzeichen hat die gefragte Ableitung?"
+  labels: {negative: "negativ", zero: "null", positive: "positiv"}
+  footer: "Mit 1, 2 oder 3 auswählen, mit der Leertaste bestätigen"
+
+stimuli:
+  - partial_derivatives/intro_learning
+  - partial_derivatives/learn_dFx_dx_pos
+  - partial_derivatives/learn_dFx_dx_zero
+  - partial_derivatives/learn_dFx_dx_neg
+  - partial_derivatives/learn_dFx_dy_pos
+  - partial_derivatives/learn_dFx_dy_zero
+  - partial_derivatives/learn_dFx_dy_neg
+  - partial_derivatives/learn_dFy_dx_pos
+  - partial_derivatives/learn_dFy_dx_zero
+  - partial_derivatives/learn_dFy_dx_neg
+  - partial_derivatives/learn_dFy_dy_pos
+  - partial_derivatives/learn_dFy_dy_zero
+  - partial_derivatives/learn_dFy_dy_neg
+

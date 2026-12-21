@@ -15,7 +15,7 @@ def test_bundled_sessions_load():
         s = load_session(f)
         assert s.stimuli
         for st in s.stimuli:
-            assert all(h.aoi in {a.id for a in st.aois} for h in st.hints)
+            assert all(h.aoi in {a.id for a in st.aois} for h in st.hints if not h.metric)
 
 
 def test_instructions_stimulus_loads():

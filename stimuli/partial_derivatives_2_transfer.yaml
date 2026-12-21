@@ -1,0 +1,48 @@
+# Study, part 2: transfer. New fields without any help, the same for all groups and in the same order:
+# first inverted or rotated axes, then polar coordinates. Use the same participant ID as in part 1.
+
+title: "Partielle Ableitungen 2: Transfer"
+
+background: "#FFFFFF"
+viewing_distance_cm: 65
+
+fixation_cross_s: 1.0
+
+defaults:
+  advance: {after_s: 20}    # as in part 1 (assumption)
+  min_saccade_deg: 1.5
+
+answer:
+  prompt: "Welches Vorzeichen hat die gefragte Ableitung?"
+  labels: {negative: "negativ", zero: "null", positive: "positiv"}
+  footer: "Mit 1, 2 oder 3 auswählen, mit der Leertaste bestätigen"
+
+stimuli:
+  - partial_derivatives/intro_axes
+  - partial_derivatives/axes_dFx_dy_pos
+  - partial_derivatives/axes_dFx_dx_neg
+  - partial_derivatives/axes_dFy_dx_zero
+  - partial_derivatives/axes_dFy_dy_pos
+  - partial_derivatives/axes_dFy_dx_neg
+  - partial_derivatives/axes_dFx_dx_zero
+  - partial_derivatives/axes_dFx_dy_neg
+  - partial_derivatives/axes_dFy_dy_neg
+  - partial_derivatives/axes_dFy_dx_pos
+  - partial_derivatives/axes_dFx_dy_zero
+  - partial_derivatives/axes_dFx_dx_pos
+  - partial_derivatives/axes_dFy_dy_zero
+
+  - partial_derivatives/intro_polar
+  - partial_derivatives/polar_dFr_dr_neg
+  - partial_derivatives/polar_dFphi_dr_pos
+  - partial_derivatives/polar_dFr_dphi_zero
+  - partial_derivatives/polar_dFphi_dphi_neg
+  - partial_derivatives/polar_dFr_dr_zero
+  - partial_derivatives/polar_dFphi_dphi_pos
+  - partial_derivatives/polar_dFr_dphi_pos
+  - partial_derivatives/polar_dFphi_dr_zero
+  - partial_derivatives/polar_dFr_dphi_neg
+  - partial_derivatives/polar_dFr_dr_pos
+  - partial_derivatives/polar_dFphi_dphi_zero
+  - partial_derivatives/polar_dFphi_dr_neg
+

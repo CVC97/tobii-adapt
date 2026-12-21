@@ -28,10 +28,18 @@ direction theta, it scores (cos(4 theta) + 1) / 2:
 The score is the mean over the counted saccades. Horizontal scanning alone
 already gives 1.0, and horizontal saccades dominate in most viewers, so always
 read it together with the horizontal / vertical / oblique shares.
+
+Saccades along one axis
+-----------------------
+``AxisSaccades`` additionally counts the counted saccades that run along one
+given direction (within AXIS_TOLERANCE_DEG). For polar coordinates the
+direction (radial, azimuthal) is taken at the middle of the saccade, where a
+step between two points of the same circle is exactly azimuthal.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -43,6 +51,7 @@ MAX_GAP_US = 75_000
 MERGE_DEG = 0.5
 MAX_SACCADE_US = 500_000  # longer between two fixations: we don't know what happened in between
 DEFAULT_VELOCITY_DEG_S = 30.0
+AXIS_TOLERANCE_DEG = 22.5  # as in sector(): random directions match in 25 % of cases
 
 
 @dataclass(frozen=True)
@@ -199,3 +208,36 @@ class SaccadeAlignment:
         elif length < self.min_saccade_deg:
             rejected = "short"
         return Saccade(a, b, length, math.degrees(math.atan2(-dy, dx)) % 360, rejected)
+
+
+class AxisSaccades(SaccadeAlignment):
+    """Also counts the saccades along ``axis``. ``center``: origin in screen pixels, for radial/azimuthal."""
+
+    def __init__(self, inside, px_per_deg: float, axis: str, center: tuple[float, float] | None = None,
+                 velocity_deg_s: float = DEFAULT_VELOCITY_DEG_S, min_saccade_deg: float = 1.5,
+                 window: int | None = None) -> None:
+        super().__init__(inside, px_per_deg, velocity_deg_s, min_saccade_deg, window)
+        self.axis = axis
+        self.center = center
+
+    def matches(self, s: Saccade) -> bool:
+        if self.axis in ("horizontal", "vertical"):
+            axis_deg = 0.0 if self.axis == "horizontal" else 90.0
+        else:
+            dx = (s.start.x + s.end.x) / 2 - self.center[0]
+            dy = (s.start.y + s.end.y) / 2 - self.center[1]
+            axis_deg = math.degrees(math.atan2(-dy, dx)) + (90.0 if self.axis == "azimuthal" else 0.0)
+        off = abs((s.angle_deg - axis_deg + 90) % 180 - 90)
+        return off <= AXIS_TOLERANCE_DEG
+
+    def matching(self) -> int:
+        return sum(self.matches(s) for s in self.counted)
+
+    def matching_now(self) -> int:
+        """Like matching(), including the latest one or two saccades that are not reported yet."""
+        now = copy.deepcopy(self)
+        now.finish()
+        return now.matching()
+
+    def result(self) -> dict:
+        return {**super().result(), "axis": self.axis, "matching": self.matching()}
