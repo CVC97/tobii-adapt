@@ -31,6 +31,24 @@ Session data goes to `~/Documents/tobii_adapt/sessions/<participant>_<time>/`
 | `media/` | The exact screen images shown (also uploaded to Pro Lab) |
 | `config/` | Copies of the session and stimulus YAML files used |
 
+## Playing with a webcam (experimental)
+
+Medusa can be played with an ordinary webcam instead of an eye tracker. This is
+for fun, not for collecting data. It only works when run from source; the
+installed app does not include it.
+
+```bash
+uv sync --extra webcam
+uv run python -m tobii_adapt --source webcam     # or choose "Webcam" in the start dialog
+uv run python tools/webcam_accuracy.py           # optional: measure the accuracy (about a minute)
+```
+
+The calibration takes about 30 s. Light on your face and a still head matter
+most. Because webcam gaze is off by 1-3°, areas count as 2-3° wider on each side
+(press **D** to see them); the stimulus files are the same as for the eye tracker.
+Images are processed on your computer and never stored. On first use, the face
+model is downloaded from Google.
+
 ## Making stimuli
 
 A stimulus is a folder in `stimuli/` with an image and a `stimulus.yaml`; add

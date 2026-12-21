@@ -20,7 +20,7 @@ Status: prototype. Last updated: 2026-12-21.
 | D6 | **First stimulus: one image with AOIs; dwell on an AOI triggers a hint.** | Simplest case that runs the whole pipeline end to end. More stimulus types come later. |
 | D7 | **Stimuli are data, not code.** One folder per stimulus with an image and a `stimulus.yaml` (AOIs, hints, trigger rules); a `session.yaml` lists them in order. | New stimuli or tuning need no programming and no new release logic. |
 | D8 | **The app writes its own log** (gaze, AOI visits, hint decisions, displayed media, app version, config copy) independently of Pro Lab. | Evaluating the adaptive logic needs to know what the algorithm saw and decided. Pro Lab doesn't store that. |
-| D9 | **Gaze sources behind one interface:** Tobii, mouse (development), replay of a recorded `gaze.csv`. | Development happens on Linux without a tracker; replay allows tuning triggers on real data. |
+| D9 | **Gaze sources behind one interface:** Tobii, webcam (D17), mouse (development), replay of a recorded `gaze.csv`. | Development happens on Linux without a tracker; replay allows tuning triggers on real data. |
 | D10 | **Python 3.10 + PySide6 (Qt).** | `tobii-research` only ships wheels for CPython 3.10 (checked Dec 2026, v2.1.0). Qt gives precise full-screen rendering and packages well. PsychoPy was avoided because it packages badly. |
 | D11 | **Windows installer built by GitHub Actions** (PyInstaller one-folder build, then Inno Setup), triggered by a tag `vX.Y.Z`. CI also self-tests the built `.exe`. | Lab PC runs Windows (Pro Lab is Windows-only); development is on Linux. |
 | D12 | **In-app updates from GitHub Releases**, offered only at startup and only after confirmation. The download is verified against `SHA256SUMS.txt`, then the installer runs silently. Certificates are checked by Windows itself (`truststore`), because Python alone misses root certificates that Windows has not downloaded yet; `certifi` is the fallback. "Install from file…" exists for offline PCs. | Easy updates on the lab PC, without ever updating mid-session. |
@@ -28,6 +28,7 @@ Status: prototype. Last updated: 2026-12-21.
 | D14 | **Gaze metrics are a second kind of tracker in the engine,** next to the AOI dwell trackers and fed by the same samples. First metric: axis alignment of saccades. For now it is only logged and shown, and triggers no hints. | Collect expert and novice data first; a threshold without data would be arbitrary. |
 | D15 | **Score = mean of (cos 4θ + 1) / 2** over saccades within the vector field, always shown with the horizontal / vertical / oblique shares. | 0..1 without an arbitrary angle cutoff. The shares are needed because horizontal scanning alone gives 1. |
 | D16 | **Optional feedback phase:** SPACE freezes the evaluation and shows a box (e.g. the score); SPACE continues. It is a separate Pro Lab medium, with `--` in place of the live values. | Pro Lab's timeline must stay gap-free, and gaze on the box must not count as gaze on the field. |
+| D17 | **Webcam as an optional gaze source, for playing only** (EyeTrax). AOIs are widened at run time by a tolerance that belongs to the gaze source, not to the stimulus. Not in the installer, no Pro Lab, no sessions with a score. | One `stimulus.yaml` for all devices. Webcam gaze is off by 1-3°, too much for data collection. |
 
 ## 2. Architecture
 
@@ -47,7 +48,7 @@ Code layout (`src/tobii_adapt/`):
 
 | Module | Role |
 |---|---|
-| `gaze/` | `GazeSource` interface; `TobiiSource`, `MouseSource`, `ReplaySource` |
+| `gaze/` | `GazeSource` interface; `TobiiSource`, `WebcamSource`, `MouseSource`, `ReplaySource` |
 | `stimuli/model.py` | Load and validate `session.yaml` and `stimulus.yaml` |
 | `stimuli/layout.py` | Converts between screen, pixel and image coordinates (letterboxing) |
 | `stimuli/engine.py` | Real-time logic: AOI dwell tracking and hint triggering (pure Python, unit-tested) |
@@ -55,6 +56,7 @@ Code layout (`src/tobii_adapt/`):
 | `prolab/` | Pro Lab API client and recorder (keepalive, clock sync, async event sending) |
 | `ui/render.py` | Renders every screen state once to an image, used for display, the log and Pro Lab |
 | `ui/calibration.py` | Calibration screen via the Pro SDK, with a result plot |
+| `ui/webcam_calibration.py` | Calibration screen for the webcam |
 | `ui/experiment.py` | Full-screen window: calibration, then ready, then stimuli, then end |
 | `ui/launcher.py` | Start dialog and update UI |
 | `updater.py` | GitHub Releases check, download, verification, installer launch |
@@ -72,7 +74,7 @@ Code layout (`src/tobii_adapt/`):
 
 ### Dwell and hint rules (engine)
 
-- Gaze inside an AOI accumulates dwell time. Sample gaps are capped at 50 ms, so dropped samples don't count as dwell.
+- Gaze inside an AOI accumulates dwell time. Sample gaps are capped at 50 ms (webcam: 100 ms), so dropped samples don't count as dwell.
 - Leaving for at most `grace_ms` (default 150) keeps the dwell; the time outside isn't counted. Leaving for longer resets it. An AOI can set its own `grace_ms`: a long grace lets separate short glances add up (strict, e.g. "don't look here"), a short one makes only one continuous look count (e.g. "really found it").
 - Invalid samples (blinks, lost tracking) pause the dwell clock.
 - A hint fires when the dwell on its AOI reaches `dwell_ms`. `once: true` (default) means once per stimulus; with `once: false` it is re-armed after gaze has left the AOI.
@@ -80,6 +82,13 @@ Code layout (`src/tobii_adapt/`):
 - `final: true` on a hint (e.g. game won or lost) disarms all hints once it is shown, so nothing can replace it for the rest of the stimulus.
 - `{time}` in a hint text is replaced by the seconds from stimulus onset (first display) to the deciding sample, e.g. "You lasted {time} s.". The value is also logged as `time_s` on the `hint_show` event, and the displayed text as `live_text` on the `display` event. Pro Lab's pre-rendered medium shows `--` there, because the value is unknown before the session.
 - Gaze is the average of both valid eyes. Dwell uses raw gaze; only the metrics use fixations.
+
+### Webcam gaze (gaze/webcam.py)
+
+- Calibration: 9 dots train the model, 5 more measure the remaining error. Their average offset is subtracted as a constant shift. One dot is not enough for that: each has its own local error, and in the second test run a one-dot correction made things worse (1.2° to 1.6°).
+- The AOI tolerance is the error left after that, limited to 2-3°. Only dwell uses it.
+- Two test runs (one person, 38 cm wide screen, 15 images/s): 2.3° and 1.2° mean error; about 1.3° in both after the shift correction. With these errors and 2° tolerance, a simulation of Medusa gave 98-99 % detected looks at the eyes, 98-100 % wins when looking at the shield, and at most 1 % unfair losses in 20 s. **Not yet checked with real players.**
+- MediaPipe is pinned to 0.10.21: version 1.5.0 connects to Google while running, 0.10.21 does not (checked with strace).
 
 ### Axis-alignment score (saccades.py)
 

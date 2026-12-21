@@ -14,7 +14,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--participant", default="", help="prefill the participant ID")
     p.add_argument("--session", default="", help="session YAML file (default: bundled example)")
-    p.add_argument("--source", choices=["tobii", "mouse", "replay"], default=None,
+    p.add_argument("--source", choices=["tobii", "mouse", "webcam", "replay"], default=None,
                    help="gaze source (default: tobii in the installed app, mouse when run from source)")
     p.add_argument("--replay", default="", help="gaze.csv to replay (with --source replay)")
     p.add_argument("--no-prolab", action="store_true", help="do not record in Pro Lab")

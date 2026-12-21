@@ -34,7 +34,7 @@ def test_medusa_stimulus_loads():
     assert eyes.contains(792 / 1672, 307 / 941) and eyes.contains(845 / 1672, 307 / 941)  # both eye glows
     assert shield.contains(1324 / 1672, 548 / 941)  # shield centre
     assert not shield.contains(1324 / 1672, 498 / 941)  # Perseus' helmet, above the shield
-    assert eyes.grace_ms > st.grace_ms > shield.grace_ms
+    assert eyes.grace_ms > shield.grace_ms  # glances at the eyes add up, separate passes over the shield do not
     hints = {h.id: h for h in st.hints}
     assert hints["lost"].aoi == "medusa_eyes" and hints["won"].aoi == "perseus_shield"
     assert hints["lost"].final and hints["won"].final

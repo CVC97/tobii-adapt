@@ -44,7 +44,7 @@ aois:
               [0.7682, 0.5829], [0.7701, 0.5666], [0.7752, 0.5528], [0.783, 0.5436],
               [0.7922, 0.5404], [0.8013, 0.5436], [0.8091, 0.5528], [0.8143, 0.5666]]
     color: "#009E73"
-    grace_ms: 100
+    grace_ms: 250
 
 # Hint box: over the rock at the lower left, clear of both AOIs.
 hints:

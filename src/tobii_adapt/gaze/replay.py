@@ -27,12 +27,22 @@ class ReplaySource(GazeSource):
         self._samples = load_gaze_csv(self.path)
         if not self._samples:
             raise ValueError(f"No samples in {self.path}")
-        if _recorded_with_mouse(self.path):
+        self._copy_settings(_recording_meta(self.path))
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    def _copy_settings(self, meta: dict) -> None:
+        """Evaluate the gaze like the source it was recorded with."""
+        recorded_with = (meta.get("gaze_source") or {}).get("source")
+        if recorded_with == "mouse":
             from .mouse import MouseSource
 
             self.fixation_velocity_deg_s = MouseSource.fixation_velocity_deg_s
-        self._thread: threading.Thread | None = None
-        self._stop = threading.Event()
+        elif recorded_with == "webcam":
+            from .webcam import MIN_TOLERANCE_DEG, WebcamSource
+
+            self.max_step_us = WebcamSource.max_step_us
+            self.aoi_tolerance_deg = (meta.get("calibration") or {}).get("aoi_tolerance_deg", MIN_TOLERANCE_DEG)
 
     def info(self) -> dict:
         return {"source": self.name, "path": str(self.path), "speed": self.speed, "n_samples": len(self._samples)}
@@ -58,13 +68,13 @@ class ReplaySource(GazeSource):
             self.push(GazeSample(int(target), x, y, valid))
 
 
-def _recorded_with_mouse(path: Path) -> bool:
-    """Look into the recording's meta.json, which sits next to its gaze.csv."""
+def _recording_meta(path: Path) -> dict:
+    """The recording's meta.json, which sits next to its gaze.csv; empty if there is none."""
     try:
         meta = json.loads((path.parent / "meta.json").read_text(encoding="utf-8"))
-        return meta["gaze_source"]["source"] == "mouse"
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    except (OSError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
 
 
 def load_gaze_csv(path: Path) -> list[tuple[int, float, float, bool]]:

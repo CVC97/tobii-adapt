@@ -39,6 +39,12 @@ class GazeSource:
     name = "base"
     # Gaze slower than this belongs to a fixation. 30 deg/s is the usual value for eyes.
     fixation_velocity_deg_s = 30.0
+    # Longest sample-to-sample time counted as dwell, so that dropped samples do not count.
+    max_step_us = 50_000
+    # AOIs count as this much wider when checking dwell, to make up for inaccurate gaze.
+    aoi_tolerance_deg = 0.0
+    requires_calibration = False
+    error = ""  # set if the source fails while running
 
     def __init__(self) -> None:
         self._queue: "queue.SimpleQueue[GazeSample]" = queue.SimpleQueue()
