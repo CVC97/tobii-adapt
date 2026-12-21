@@ -83,3 +83,4 @@ At startup, the installed app checks for a newer release and offers to install i
 Set `GITHUB_REPO` in `src/tobii_adapt/__init__.py` to the repository (`owner/name`) first.
 For a private repository, set `TOBII_ADAPT_GITHUB_TOKEN` on the lab PC to a read-only token.
 Offline PCs: Updates → *Install from file…*.
+Versions up to 0.3.1 can fail with `CERTIFICATE_VERIFY_FAILED` on a fresh Windows PC: download the installer from the releases page once and run it by hand.

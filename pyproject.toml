@@ -11,6 +11,8 @@ dependencies = [
     "PyYAML>=6.0",
     "websocket-client>=1.7",
     "tobii-research>=2.0; platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+    "truststore>=0.10",
+    "certifi>=2024.7.4",
 ]
 
 [project.scripts]

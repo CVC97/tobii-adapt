@@ -80,10 +80,22 @@ def selftest(out: str) -> int:
             states = render_session(load_session(paths.default_session_file()), 1920, 1080, Path(tmp))
         return len(states)
 
+    def https():
+        # TLS handshake only: no API request, so no GitHub rate limit.
+        import socket
+
+        from .updater import ssl_context
+
+        host = "api.github.com"
+        with socket.create_connection((host, 443), timeout=15) as sock:
+            with ssl_context().wrap_socket(sock, server_hostname=host) as tls:
+                return tls.version()
+
     check("tobii_research", tobii)
     check("bundled_session", session)
     check("qt_render", qt_render)
     check("websocket", lambda: __import__("websocket").__version__)
+    check("https", https)
     ok = all(c["ok"] for c in report["checks"].values())
     report["ok"] = ok
     with open(out, "w", encoding="utf-8") as f:

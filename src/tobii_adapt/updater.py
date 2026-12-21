@@ -20,12 +20,16 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+
+import certifi
+import truststore
 
 from . import GITHUB_REPO, __version__
 
@@ -60,12 +64,26 @@ def is_newer(candidate: str, current: str = __version__) -> bool:
     return parse_version(candidate) > parse_version(current)
 
 
+def ssl_context() -> ssl.SSLContext:
+    """TLS context that verifies certificates with the operating system's own verifier.
+
+    Python's default context only knows the root certificates already present in the
+    Windows store. Windows downloads roots on demand, so on a fresh PC GitHub's root can
+    be missing (CERTIFICATE_VERIFY_FAILED, "unable to get local issuer certificate").
+    truststore lets Windows do the check, which triggers that download. The bundled
+    certifi roots are the fallback if the PC may not download roots.
+    """
+    ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cafile=certifi.where())
+    return ctx
+
+
 def _request(url: str, accept: str = "application/vnd.github+json", timeout: float = 15.0):
     headers = {"Accept": accept, "User-Agent": USER_AGENT}
     token = os.environ.get("TOBII_ADAPT_GITHUB_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout, context=ssl_context())
 
 
 def latest_release(repo: str = GITHUB_REPO) -> Release:

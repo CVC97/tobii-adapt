@@ -23,7 +23,7 @@ Status: prototype, version 0.1.0. Last updated: 2026-12-19.
 | D9 | **Gaze sources behind one interface:** Tobii, mouse (development), replay of a recorded `gaze.csv`. | Development happens on Linux without a tracker; replay allows tuning triggers on real data. |
 | D10 | **Python 3.10 + PySide6 (Qt).** | `tobii-research` only ships wheels for CPython 3.10 (checked Dec 2026, v2.1.0). Qt gives precise full-screen rendering and packages well. PsychoPy was avoided because it packages badly. |
 | D11 | **Windows installer built by GitHub Actions** (PyInstaller one-folder build, then Inno Setup), triggered by a tag `vX.Y.Z`. CI also self-tests the built `.exe`. | Lab PC runs Windows (Pro Lab is Windows-only); development is on Linux. |
-| D12 | **In-app updates from GitHub Releases**, offered only at startup and only after confirmation. The download is verified against `SHA256SUMS.txt`, then the installer runs silently. "Install from file…" exists for offline PCs. | Easy updates on the lab PC, without ever updating mid-session. |
+| D12 | **In-app updates from GitHub Releases**, offered only at startup and only after confirmation. The download is verified against `SHA256SUMS.txt`, then the installer runs silently. Certificates are checked by Windows itself (`truststore`), because Python alone misses root certificates that Windows has not downloaded yet; `certifi` is the fallback. "Install from file…" exists for offline PCs. | Easy updates on the lab PC, without ever updating mid-session. |
 | D13 | **Per-user installation** (no admin rights). | Updates work on lab PCs without IT involvement. |
 
 ## 2. Architecture
