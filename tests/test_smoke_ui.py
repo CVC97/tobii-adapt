@@ -108,12 +108,14 @@ def test_medusa_game_shows_time(qapp, tmp_path, monkeypatch):
     assert win.session.stimuli[win.index].id == "medusa"
     assert win.live_image is None
 
-    # Look at the shield centre long enough (dwell 1000 ms).
+    # Look at the shield centre long enough. The dwell time comes from the stimulus file,
+    # so tuning the game's difficulty does not break this test.
+    dwell_ms = next(h.dwell_ms for h in win.session.stimuli[win.index].hints if h.id == "won")
     layout = win.engine.layout
     px, py = layout.image_to_screen_px(1324 / 1672, 548 / 941)
-    source.dwell(px / layout.screen_w, py / layout.screen_h, ms=1200)
+    source.dwell(px / layout.screen_w, py / layout.screen_h, ms=dwell_ms + 200)
     QTest.qWait(100)
-    assert win.engine.current_hint.id == "won"
+    assert win.engine.current_hint is not None and win.engine.current_hint.id == "won"
     assert win.live_image is not None
 
     QTest.keyClick(win, Qt.Key.Key_Space)  # -> end
@@ -123,7 +125,7 @@ def test_medusa_game_shows_time(qapp, tmp_path, monkeypatch):
     events = list(csv.DictReader(open(session_dir / "events.csv")))
     shown = next(e for e in events if e["kind"] == "hint_show")
     time_s = json.loads(shown["detail"])["time_s"]
-    assert 0.9 < time_s < 2.0
+    assert dwell_ms / 1000 - 0.1 < time_s < dwell_ms / 1000 + 1.0
     live = [json.loads(e["detail"]).get("live_text") for e in events if e["kind"] == "display"]
     assert any(t and "--" not in t and "It took you" in t for t in live)
     assert not any(e["kind"] == "hint_show" and e["target"] == "lost" for e in events)
