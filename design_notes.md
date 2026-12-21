@@ -53,6 +53,7 @@ Code layout (`src/tobii_adapt/`):
 | `stimuli/layout.py` | Converts between screen, pixel and image coordinates (letterboxing) |
 | `stimuli/engine.py` | Real-time logic: AOI dwell tracking and hint triggering (pure Python, unit-tested) |
 | `stimuli/saccades.py` | Online fixation/saccade detection (I-VT) and the axis-alignment score |
+| `stimuli/smoothing.py` | Smooths jittery webcam gaze without blurring eye movements |
 | `prolab/` | Pro Lab API client and recorder (keepalive, clock sync, async event sending) |
 | `ui/render.py` | Renders every screen state once to an image, used for display, the log and Pro Lab |
 | `ui/calibration.py` | Calibration screen via the Pro SDK, with a result plot |
@@ -81,13 +82,15 @@ Code layout (`src/tobii_adapt/`):
 - Only one hint is visible at a time; a new one replaces the current one. Optional `hide_after_s`.
 - `final: true` on a hint (e.g. game won or lost) disarms all hints once it is shown, so nothing can replace it for the rest of the stimulus.
 - `{time}` in a hint text is replaced by the seconds from stimulus onset (first display) to the deciding sample, e.g. "You lasted {time} s.". The value is also logged as `time_s` on the `hint_show` event, and the displayed text as `live_text` on the `display` event. Pro Lab's pre-rendered medium shows `--` there, because the value is unknown before the session.
-- Gaze is the average of both valid eyes. Dwell uses raw gaze; only the metrics use fixations.
+- Gaze is the average of both valid eyes. Dwell uses raw gaze (webcam: smoothed); only the metrics use fixations.
 
 ### Webcam gaze (gaze/webcam.py)
 
 - Calibration: 9 dots train the model, 5 more measure the remaining error. Their average offset is subtracted as a constant shift. One dot is not enough for that: each has its own local error, and in the second test run a one-dot correction made things worse (1.2° to 1.6°).
 - The AOI tolerance is the error left after that, limited to 2-3°. Only dwell uses it.
+- Smoothing (`stimuli/smoothing.py`): average over 1 s, restarted when gaze jumps by more than 2°. Used for dwell and the debug overlay; `gaze.csv` keeps the raw gaze. In a simulation with the measured jitter, sample-to-sample movement fell from 0.63° to 0.06° while the game reacted as before. A plain 1 s average missed every 0.3 s look at Medusa's eyes and lost every careful search, because it drifts across her face when gaze jumps from one side to the other.
 - Two test runs (one person, 38 cm wide screen, 15 images/s): 2.3° and 1.2° mean error; about 1.3° in both after the shift correction. With these errors and 2° tolerance, a simulation of Medusa gave 98-99 % detected looks at the eyes, 98-100 % wins when looking at the shield, and at most 1 % unfair losses in 20 s. **Not yet checked with real players.**
+- The player always sees a ring at the (smoothed) gaze point, so that losses make sense despite the inaccuracy. Its radius is the AOI tolerance, so an AOI counts exactly when the ring touches it. A ring rather than a dot: it does not claim more precision than there is, does not cover the target, and tempts the eyes less to chase it. It makes the game somewhat easier. Eye tracker and mouse show nothing.
 - MediaPipe is pinned to 0.10.21: version 1.5.0 connects to Google while running, 0.10.21 does not (checked with strace).
 
 ### Axis-alignment score (saccades.py)

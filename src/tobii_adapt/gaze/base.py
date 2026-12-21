@@ -43,6 +43,13 @@ class GazeSource:
     max_step_us = 50_000
     # AOIs count as this much wider when checking dwell, to make up for inaccurate gaze.
     aoi_tolerance_deg = 0.0
+    # Average jittery gaze over this time, restarting when it jumps by more than smoothing_jump_deg. 0: off.
+    # Affects dwell and the debug overlay; gaze.csv always holds the raw gaze.
+    smoothing_s = 0.0
+    smoothing_jump_deg = 2.0
+    # Show the participant a ring at the gaze point, with the tolerance as its radius:
+    # an AOI counts as looked at when the ring touches it.
+    show_gaze = False
     requires_calibration = False
     error = ""  # set if the source fails while running
 

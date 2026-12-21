@@ -42,6 +42,9 @@ class ReplaySource(GazeSource):
             from .webcam import MIN_TOLERANCE_DEG, WebcamSource
 
             self.max_step_us = WebcamSource.max_step_us
+            self.show_gaze = WebcamSource.show_gaze
+            self.smoothing_s = WebcamSource.smoothing_s
+            self.smoothing_jump_deg = WebcamSource.smoothing_jump_deg
             self.aoi_tolerance_deg = (meta.get("calibration") or {}).get("aoi_tolerance_deg", MIN_TOLERANCE_DEG)
 
     def info(self) -> dict:

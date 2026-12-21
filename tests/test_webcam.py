@@ -16,7 +16,7 @@ from tobii_adapt import app as app_mod  # noqa: E402
 from tobii_adapt.gaze import webcam  # noqa: E402
 from tobii_adapt.gaze.base import GazeSample  # noqa: E402
 from tobii_adapt.gaze.replay import ReplaySource  # noqa: E402
-from tobii_adapt.stimuli import Aoi, GazeEngine, Hint, Layout, Stimulus  # noqa: E402
+from tobii_adapt.stimuli import Aoi, GazeEngine, GazeSmoother, Hint, Layout, Stimulus  # noqa: E402
 from tobii_adapt.ui.launcher import Launcher, RunConfig  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +47,47 @@ def test_slow_camera_gets_full_dwell():
     step = 1_000_000 // 15
     assert not fires((0.5, 0.5), step)  # capped at 50 ms per sample
     assert fires((0.5, 0.5), step, max_step_us=webcam.WebcamSource.max_step_us)
+
+
+def smooth(points, step_us=66_667):
+    """Points in px on a 1000 x 1000 px screen; None: blink. Jump limit: 100 px."""
+    sm = GazeSmoother(1_000_000, 100, 1000, 1000)
+    out = []
+    for i, p in enumerate(points):
+        s = GazeSample(i * step_us, p[0] / 1000, p[1] / 1000, True) if p else GazeSample.invalid(i * step_us)
+        r = sm(s)
+        assert r.t_us == s.t_us and r.valid == s.valid
+        out.append((r.x * 1000, r.y * 1000) if p else None)
+    return out
+
+
+def test_smoothing_calms_steady_gaze():
+    out = smooth([(500 + (30 if i % 2 else -30), 500) for i in range(60)])
+    assert all(abs(x - 500) <= 3 for x, _ in out[15:])  # raw: 30
+
+
+def test_smoothing_follows_jumps_at_once():
+    out = smooth([(100, 500)] * 20 + [(900, 500)] * 3 + [(100, 500)] * 3)
+    assert {round(x) for x, _ in out} == {100, 900}  # nothing in between, short look kept
+
+
+def test_smoothing_forgets_old_gaze_and_survives_blinks():
+    out = smooth([(500, 500)] * 20 + [None] * 3 + [(560, 500)] * 20)
+    assert out[20] is None and 500 < out[23][0] < 510
+    assert out[-1][0] == pytest.approx(560)
+
+
+def test_jitter_at_the_edge_of_an_aoi_does_not_add_up():
+    """Gaze resting 10 px outside, jitter reaching 20 px inside: the unfair loss seen in a real webcam game."""
+    def lost(**kw):
+        st = Stimulus("s", Path("."), Path("i.png"), (BOX,), (Hint("h", "t", (0, 0, 0.1, 0.1), "box", 100),), grace_ms=2000)
+        e = GazeEngine(st, Layout(1000, 1000, 1000, 1000), max_step_us=100_000, **kw)
+        # starts outside; then two samples in, two out
+        xs = [640, 640] + [580 if i % 4 < 2 else 640 for i in range(28)]
+        return any(ev.kind == "hint_show" for i, x in enumerate(xs)
+                   for ev in e.process(GazeSample(i * 66_667, x / 1000, 0.5, True)))
+
+    assert lost() and not lost(smoother=GazeSmoother(1_000_000, 100, 1000, 1000))
 
 
 # -- complete run ----------------------------------------------------------------------
@@ -142,12 +183,26 @@ def test_medusa_with_webcam(qapp, player, target, hint):
     player.look = ((x + 1.5 * win.px_per_deg) / layout.screen_w, y / layout.screen_h)
     wait(lambda: win.engine.current_hint is not None)
     assert win.engine.current_hint.id == hint
+
+    # The ring around the gaze touches the target, and disappears while the eyes are not seen.
+    def ring():
+        """Does the picture differ from the plain one at the leftmost point of the ring?"""
+        px, py = round(player.look[0] * win.width() - win.engine.tolerance_px), round(player.look[1] * win.height())
+        shown, plain = win.grab().toImage(), win.live_image
+        return shown.pixelColor(px, py) != plain.pixelColor(px, py)
+
+    QTest.qWait(1200)  # smoothing has settled
+    assert ring()
+    player.eyes = False
+    QTest.qWait(100)
+    assert not ring()
     session_dir = win.log.dir
     win.close()
 
     meta = json.loads((session_dir / "meta.json").read_text())
     assert meta["gaze_source"]["source"] == "webcam" and meta["calibration"]["aoi_tolerance_deg"] == 2.0
     replay = ReplaySource(session_dir / "gaze.csv")  # evaluated like the original
+    assert replay.smoothing_s == webcam.WebcamSource.smoothing_s > 0
     assert replay.aoi_tolerance_deg == 2.0 and replay.max_step_us == webcam.WebcamSource.max_step_us
 
 
@@ -165,6 +220,13 @@ def test_lost_eyes_during_calibration_can_be_retried(qapp, player):
     QTest.keyClick(win, Qt.Key.Key_Escape)
     assert win.mode == "end"
     win.close()
+
+
+def test_no_ring_for_other_sources():
+    from tobii_adapt.gaze.mouse import MouseSource
+    from tobii_adapt.gaze.tobii import TobiiSource
+
+    assert webcam.WebcamSource.show_gaze and not MouseSource.show_gaze and not TobiiSource.show_gaze
 
 
 def test_unplugged_camera_ends_the_session(qapp, player):

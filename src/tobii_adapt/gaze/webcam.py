@@ -197,7 +197,9 @@ def predict(estimator, features) -> tuple[float, float]:
 class WebcamSource(GazeSource):
     name = "webcam"
     requires_calibration = True
-    max_step_us = 100_000  # webcams deliver 15-30 images/s, 15 in dim light
+    max_step_us = 100_000  # webcams deliver 15-30 images/s
+    smoothing_s = 1.0
+    show_gaze = True  # so that players see how far off the webcam is
 
     def __init__(self, camera: str = "0") -> None:
         super().__init__()
@@ -215,7 +217,8 @@ class WebcamSource(GazeSource):
         return self.camera.error
 
     def info(self) -> dict:
-        return {"source": self.name, "model": "EyeTrax"}
+        return {"source": self.name, "model": "EyeTrax", "smoothing_s": self.smoothing_s,
+                "smoothing_jump_deg": self.smoothing_jump_deg, "show_gaze": self.show_gaze}
 
     def open(self) -> None:
         """Start the camera, before the calibration."""

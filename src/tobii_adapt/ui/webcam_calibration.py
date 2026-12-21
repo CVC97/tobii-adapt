@@ -84,7 +84,9 @@ class WebcamCalibration(QObject):
             poor = self.info["status"] == "poor"
             text = (f"Average error: {self.info['error_deg']:.1f}°\n\n"
                     + ("That is a lot. Better recalibrate, with more light and a still head.\n\n" if poor else "")
-                    + "SPACE: accept    R: recalibrate    Esc: abort")
+                    + "A ring will show roughly where you are looking.\n"
+                      "Whatever it touches counts as looked at.\n\n"
+                      "SPACE: accept    R: recalibrate    Esc: abort")
         else:
             text = self.message + ("\n\nEsc: quit" if self.source.error else "\n\nR: try again    Esc: abort")
         font = QFont()

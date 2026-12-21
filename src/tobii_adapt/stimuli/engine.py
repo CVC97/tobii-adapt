@@ -9,6 +9,8 @@ Dwell rules
   ``max_step_us`` so dropped samples do not count as long dwell).
 * With ``tolerance_px`` (inaccurate gaze, e.g. webcam) an AOI counts as this
   much wider on every side. Metrics always use the exact AOI.
+* With a ``smoother`` (jittery gaze, see smoothing.py) dwell uses the smoothed
+  gaze. Metrics always use the raw gaze.
 * Gaze may leave the AOI for up to ``grace_ms`` (noise, small saccades)
   without resetting the dwell. Time spent outside does not count. An AOI
   may set its own ``grace_ms``; otherwise the stimulus-wide value applies.
@@ -32,6 +34,7 @@ from ..gaze.base import GazeSample
 from .layout import Layout
 from .model import Aoi, Hint, Stimulus
 from .saccades import DEFAULT_VELOCITY_DEG_S, Fixation, SaccadeAlignment
+from .smoothing import GazeSmoother
 
 MAX_STEP_US = 50_000
 
@@ -98,10 +101,11 @@ class AoiTracker:
 class GazeEngine:
     def __init__(self, stimulus: Stimulus, layout: Layout, px_per_deg: float = 40.0,
                  velocity_deg_s: float = DEFAULT_VELOCITY_DEG_S, tolerance_px: float = 0.0,
-                 max_step_us: int = MAX_STEP_US) -> None:
+                 max_step_us: int = MAX_STEP_US, smoother: GazeSmoother | None = None) -> None:
         self.stimulus = stimulus
         self.layout = layout
         self.tolerance_px = tolerance_px
+        self.smoother = smoother
         self.trackers = {
             a.id: AoiTracker(a, int((stimulus.grace_ms if a.grace_ms is None else a.grace_ms) * 1000), max_step_us)
             for a in stimulus.aois
@@ -117,10 +121,10 @@ class GazeEngine:
         self.last_sample: GazeSample | None = None
 
     def process(self, s: GazeSample) -> list[Event]:
-        self.last_sample = s
+        g = self.last_sample = self.smoother(s) if self.smoother else s
         events: list[Event] = []
         for tracker in self.trackers.values():
-            hit = self._hit(tracker.aoi, s) if s.valid else None
+            hit = self._hit(tracker.aoi, g) if g.valid else None
             events += tracker.update(s.t_us, hit)
         for mid, metric in self.metrics.items():
             found = metric.update(s.t_us, s.x * self.layout.screen_w, s.y * self.layout.screen_h, s.valid)

@@ -46,6 +46,8 @@ uv run python tools/webcam_accuracy.py           # optional: measure the accurac
 The calibration takes about 30 s. Light on your face and a still head matter
 most. Because webcam gaze is off by 1-3°, areas count as 2-3° wider on each side
 (press **D** to see them); the stimulus files are the same as for the eye tracker.
+A ring shows where the webcam thinks you are looking: an area counts as soon as the
+ring touches it. If the ring is clearly off, restart and calibrate again.
 Images are processed on your computer and never stored. On first use, the face
 model is downloaded from Google.
 
