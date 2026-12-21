@@ -23,6 +23,12 @@ def default_session_file() -> Path:
     return bundle_dir() / "stimuli" / "medusa.yaml"
 
 
+def bundled_session_files() -> list[Path]:
+    """All session files that come with the app, the default first."""
+    default = default_session_file()
+    return sorted(default.parent.glob("*.yaml"), key=lambda p: (p != default, p.name))
+
+
 def data_dir() -> Path:
     """Where session data is written. Outside the install folder, so updates never touch it."""
     override = os.environ.get("TOBII_ADAPT_DATA")

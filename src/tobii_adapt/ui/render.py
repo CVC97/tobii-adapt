@@ -1,7 +1,7 @@
 """Render complete screen images for each display state of a stimulus.
 
-Every state (the stimulus alone, or the stimulus with one hint) is rendered
-once, before the session, into a full-screen image at the screen's physical
+Every state (the stimulus alone, with one hint, or with its feedback box) is
+rendered once, before the session, into a full-screen image at the screen's physical
 resolution. The same images are
 
 * shown on screen during the session,
@@ -11,12 +11,13 @@ resolution. The same images are
 So Pro Lab sees exactly what the participant saw, and its AOI analysis lines
 up with the AOIs the app uses for triggering.
 
-Exception: a hint text may contain the placeholder ``{time}`` (seconds from
-stimulus onset to the hint trigger). That value is only known during the
+Exception: a hint or feedback text may contain placeholders (LIVE_FIELDS):
+``{time}`` is the seconds from stimulus onset to the hint trigger; the others
+come from the stimulus' metric. Those values are only known during the
 session, so the pre-rendered image (and the Pro Lab medium) shows
-TIME_PLACEHOLDER instead, and the screen gets a live copy of the hint box
-with the real value (see ``render_live_hint``). Only the text inside the
-hint box differs; the hint box is its own AOI either way.
+PLACEHOLDER instead, and the screen gets a live copy of the box with the real
+values (see ``render_live_hint``). Only the text inside the box differs; the
+box is its own AOI either way.
 """
 
 from __future__ import annotations
@@ -33,17 +34,32 @@ from ..prolab import MediaSpec
 from ..stimuli import Hint, HintStyle, Layout, Session, Stimulus
 
 
-TIME_FIELD = "{time}"
-TIME_PLACEHOLDER = "--"
+LIVE_FIELDS = ("time", "score", "n", "horizontal", "vertical", "oblique")
+PLACEHOLDER = "--"
 
 
-def hint_text(hint: Hint, time_s: float | None = None) -> str:
-    """The hint text with {time} filled in (or the placeholder if time_s is None)."""
-    return hint.text.replace(TIME_FIELD, TIME_PLACEHOLDER if time_s is None else f"{time_s:.1f}")
+def live_values(time_s: float, metric: dict | None = None) -> dict[str, str]:
+    """Format the values for hint_text. ``metric``: see SaccadeAlignment.result."""
+    out = {"time": f"{time_s:.1f}"}
+    if metric:
+        out["n"] = str(metric["n"])
+        if metric["score"] is not None:
+            out["score"] = f"{metric['score']:.2f}"
+            for name in ("horizontal", "vertical", "oblique"):
+                out[name] = f"{100 * metric[name]:.0f}"
+    return out
+
+
+def hint_text(hint: Hint, values: dict[str, str] | None = None) -> str:
+    """The hint text with the live fields filled in (PLACEHOLDER where there is no value)."""
+    text = hint.text
+    for name in LIVE_FIELDS:
+        text = text.replace(f"{{{name}}}", (values or {}).get(name, PLACEHOLDER))
+    return text
 
 
 def is_live(hint: Hint | None) -> bool:
-    return hint is not None and TIME_FIELD in hint.text
+    return hint is not None and any(f"{{{name}}}" in hint.text for name in LIVE_FIELDS)
 
 
 @dataclass
@@ -75,12 +91,13 @@ def render_state(stimulus: Stimulus, hint: Hint | None, layout: Layout, backgrou
     return out
 
 
-def render_live_hint(base: QImage, hint: Hint, layout: Layout, style: HintStyle, time_s: float) -> QImage:
-    """Stimulus-only image plus the hint box with {time} filled in. Fast: no image scaling."""
+def render_live_hint(base: QImage, hint: Hint, layout: Layout, style: HintStyle,
+                     values: dict[str, str]) -> QImage:
+    """Stimulus-only image plus the hint box with the live values filled in. Fast: no image scaling."""
     out = base.copy()
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    draw_hint(p, hint, layout, style, hint_text(hint, time_s))
+    draw_hint(p, hint, layout, style, hint_text(hint, values))
     p.end()
     return out
 
@@ -113,11 +130,11 @@ def pro_lab_aois(stimulus: Stimulus, hint: Hint | None, layout: Layout) -> list[
 
 
 def render_session(session: Session, screen_w: int, screen_h: int, media_dir: Path) -> dict[tuple[str, str], RenderedState]:
-    """Render all states. Keys: (stimulus id, hint id or "")."""
+    """Render all states. Keys: (stimulus id, hint id, FEEDBACK_ID or "")."""
     out: dict[tuple[str, str], RenderedState] = {}
     for stim in session.stimuli:
         layout = make_layout(stim, screen_w, screen_h)
-        for hint in (None, *stim.hints):
+        for hint in (None, *stim.hints, *([stim.feedback] if stim.feedback else [])):
             img = render_state(stim, hint, layout, session.background, session.hint_style)
             tmp = media_dir / "_tmp.png"
             if not img.save(str(tmp), "PNG"):

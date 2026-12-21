@@ -129,3 +129,82 @@ def test_medusa_game_shows_time(qapp, tmp_path, monkeypatch):
     live = [json.loads(e["detail"]).get("live_text") for e in events if e["kind"] == "display"]
     assert any(t and "--" not in t and "It took you" in t for t in live)
     assert not any(e["kind"] == "hint_show" and e["target"] == "lost" for e in events)
+
+
+def test_divergence_score_freezes_until_space(qapp, tmp_path, monkeypatch):
+    """SPACE ends a field -> frozen score box; SPACE again -> next field."""
+    monkeypatch.setenv("TOBII_ADAPT_DATA", str(tmp_path))
+    source = ScriptedSource()
+    monkeypatch.setattr(app_mod, "make_source", lambda kind, **kw: source)
+    monkeypatch.setattr(app_mod.QMessageBox, "critical", lambda *a: pytest.fail(f"error dialog: {a}"))
+    # The virtual test screen is tiny; use a width that makes arrows ~2.5 deg apart, as on a real one.
+    monkeypatch.setattr(app_mod, "_screen_width_mm", lambda source, screen: (527.0, "test"))
+    cfg = RunConfig(participant="T03", session_path=str(ROOT / "stimuli" / "divergence.yaml"),
+                    source="mouse", prolab=False, calibrate=False, debug=True)
+    win = app_mod.prepare_run(cfg)
+    win.show()
+    sent = []
+    win.recorder.event = lambda t, kind, value="": sent.append((kind, value))
+    QTest.keyClick(win, Qt.Key.Key_Space)  # start -> field A
+
+    layout = win.engine.layout
+
+    def look(points, t):
+        for x, y in points:
+            sx, sy = layout.image_to_screen_px(x / 1920, y / 1080)
+            for _ in range(20):
+                source.push(GazeSample(t, sx / layout.screen_w, sy / layout.screen_h, True))
+                t += 10_000
+        return t
+
+    # Five columns to the right, then three arrows up: 4 horizontal and 3 vertical saccades.
+    t = look([(480 + 160 * i, 860) for i in range(5)] + [(1120, 860 - 160 * i) for i in range(1, 4)], source.now_us())
+    QTest.qWait(50)
+    QTest.keyClick(win, Qt.Key.Key_Space)  # freeze
+    assert win.mode == "stimulus" and win.index == 0 and win.frozen_t is not None
+    result = win.engine.metrics["axis_alignment"].result()
+    assert result["n"] == 7 and result["score"] > 0.99
+    assert result["horizontal"] == pytest.approx(4 / 7, abs=0.001)
+    assert "__feedback__" in win.current.media.name and win.live_image is not None
+
+    look([(480, 260), (1120, 860), (480, 260)], t)  # diagonal looks while frozen must not change anything
+    QTest.qWait(50)
+    assert win.engine.metrics["axis_alignment"].result() == result
+
+    QTest.keyClick(win, Qt.Key.Key_Space)  # -> field B, fresh score
+    assert win.index == 1 and win.frozen_t is None
+    assert win.engine.metrics["axis_alignment"].result()["n"] == 0
+    for _ in range(4):  # freeze B, field C, freeze C, end
+        QTest.keyClick(win, Qt.Key.Key_Space)
+    assert win.mode == "end"
+    session_dir = win.log.dir
+    win.close()
+
+    events = list(csv.DictReader(open(session_dir / "events.csv", encoding="utf-8")))
+    results = [json.loads(e["detail"]) for e in events if e["kind"] == "metric_result"]
+    assert len(results) == 3 and results[0] == result and results[1]["score"] is None
+    texts = [json.loads(e["detail"]).get("live_text", "") for e in events if e["kind"] == "display"]
+    assert any("Score: 1.00" in x and "Blicksprünge: 7" in x for x in texts)
+    assert any("Score: --" in x and "Blicksprünge: 0" in x for x in texts)
+    assert len([k for k, _ in sent if k == "MetricResult"]) == 3
+    gaze = list(csv.DictReader(open(session_dir / "gaze.csv")))
+    assert sum(r["hint"] == "feedback" for r in gaze) == 60
+    meta = json.loads((session_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["visual_angle"]["px_per_deg"] > 0
+
+
+def test_launcher_lists_bundled_sessions(qapp, tmp_path):
+    from tobii_adapt.ui.launcher import Launcher
+
+    dlg = Launcher(RunConfig(participant="T04"), auto_check_updates=False)
+    names = [dlg.session.itemText(i) for i in range(dlg.session.count())]
+    assert names == ["Medusa", "Divergenz von Vektorfeldern"]
+    assert dlg.session.currentText() == "Medusa"
+    dlg.session.setCurrentIndex(1)
+    dlg._accept()
+    assert Path(dlg.cfg.session_path).name == "divergence.yaml"
+
+    own = tmp_path / "own.yaml"
+    own.write_text("title: Mine\nstimuli: [x]\n")
+    dlg = Launcher(RunConfig(session_path=str(own)), auto_check_updates=False)
+    assert dlg.session.currentText().startswith("Mine") and dlg.session.currentData() == str(own)

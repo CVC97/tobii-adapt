@@ -37,6 +37,8 @@ class GazeSource:
     """
 
     name = "base"
+    # Gaze slower than this belongs to a fixation. 30 deg/s is the usual value for eyes.
+    fixation_velocity_deg_s = 30.0
 
     def __init__(self) -> None:
         self._queue: "queue.SimpleQueue[GazeSample]" = queue.SimpleQueue()
@@ -56,6 +58,10 @@ class GazeSource:
     def info(self) -> dict:
         """Metadata written to the session log."""
         return {"source": self.name}
+
+    def display_width_mm(self) -> float | None:
+        """Physical width of the screen, if the source knows it."""
+        return None
 
     # -- capabilities -------------------------------------------------------
     @property

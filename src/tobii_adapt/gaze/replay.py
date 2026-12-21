@@ -8,6 +8,7 @@ the stimulus order of the new run is not forced to match the recording.
 from __future__ import annotations
 
 import csv
+import json
 import math
 import threading
 import time
@@ -26,6 +27,10 @@ class ReplaySource(GazeSource):
         self._samples = load_gaze_csv(self.path)
         if not self._samples:
             raise ValueError(f"No samples in {self.path}")
+        if _recorded_with_mouse(self.path):
+            from .mouse import MouseSource
+
+            self.fixation_velocity_deg_s = MouseSource.fixation_velocity_deg_s
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
 
@@ -51,6 +56,15 @@ class ReplaySource(GazeSource):
             if delay > 0:
                 time.sleep(delay)
             self.push(GazeSample(int(target), x, y, valid))
+
+
+def _recorded_with_mouse(path: Path) -> bool:
+    """Look into the recording's meta.json, which sits next to its gaze.csv."""
+    try:
+        meta = json.loads((path.parent / "meta.json").read_text(encoding="utf-8"))
+        return meta["gaze_source"]["source"] == "mouse"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def load_gaze_csv(path: Path) -> list[tuple[int, float, float, bool]]:

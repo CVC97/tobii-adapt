@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, paths, updater
+from ..stimuli.model import session_title
 
 SOURCES = [("tobii", "Tobii eye tracker"), ("mouse", "Mouse (development)"), ("replay", "Replay a gaze.csv")]
 
@@ -54,8 +55,11 @@ class Launcher(QDialog):
         self.participant.setPlaceholderText("e.g. P01")
         form.addRow("Participant ID", self.participant)
 
-        self.session = QLineEdit(cfg.session_path or str(paths.default_session_file()))
-        form.addRow("Session file", self._with_browse(self.session, "Session (*.yaml *.yml)"))
+        self.session = QComboBox()
+        for path in paths.bundled_session_files():
+            self.session.addItem(session_title(path), str(path))
+        self._select_session(cfg.session_path or str(paths.default_session_file()))
+        form.addRow("Session", self._with_button(self.session, self._browse_session))
 
         self.source = QComboBox()
         for key, label in SOURCES:
@@ -123,13 +127,31 @@ class Launcher(QDialog):
             self._check_async()
 
     # -- form ------------------------------------------------------------------
+    def _select_session(self, path: str) -> None:
+        """Select a session file; one that is not in the list yet is added to it."""
+        for i in range(self.session.count()):
+            if Path(self.session.itemData(i)).resolve() == Path(path).resolve():
+                self.session.setCurrentIndex(i)
+                return
+        self.session.addItem(f"{session_title(path)}  ({path})", path)
+        self.session.setCurrentIndex(self.session.count() - 1)
+
+    def _browse_session(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose session file",
+                                              str(Path(self.session.currentData()).parent), "Session (*.yaml *.yml)")
+        if path:
+            self._select_session(path)
+
     def _with_browse(self, edit: QLineEdit, filt: str) -> QWidget:
+        return self._with_button(edit, lambda: self._browse(edit, filt))
+
+    def _with_button(self, field: QWidget, on_browse) -> QWidget:
         w = QWidget()
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(edit)
+        lay.addWidget(field, 1)
         b = QPushButton("Browse…")
-        b.clicked.connect(lambda: self._browse(edit, filt))
+        b.clicked.connect(lambda: on_browse())
         lay.addWidget(b)
         return w
 
@@ -153,7 +175,7 @@ class Launcher(QDialog):
             return
         self.cfg = RunConfig(
             participant=pid,
-            session_path=self.session.text().strip(),
+            session_path=self.session.currentData(),
             source=self.source.currentData(),
             replay_path=self.replay.text().strip(),
             prolab=self.prolab.isChecked(),

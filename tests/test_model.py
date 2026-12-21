@@ -102,3 +102,24 @@ def test_default_session_file_exists():
     from tobii_adapt import paths
 
     assert paths.default_session_file().is_file()
+
+
+def test_divergence_session():
+    s = load_session(ROOT / "stimuli" / "divergence.yaml")
+    assert [st.id for st in s.stimuli] == ["divergence_field_a", "divergence_field_b", "divergence_field_c"]
+    for st in s.stimuli:
+        assert st.metrics[0].aoi == "field" and "{score}" in st.feedback.text
+        x, y, w, h = st.feedback.box
+        assert not st.aoi("field").contains(x, y) and x + w <= 1 and y + h <= 1
+
+
+@pytest.mark.parametrize("extra, message", [
+    ("metrics: [{id: m, aoi: nope}]", "nope"),
+    ("metrics: [{id: m, aoi: a, type: magic}]", "magic"),
+    ("metrics: [{id: m, aoi: a, window: 0}]", "window"),
+    ("hints: [{id: feedback, text: x, box: [0, 0, 1, 1], trigger: {aoi: a}}]", "reserved"),
+])
+def test_metric_config_errors(tmp_path, extra, message):
+    p = _write(tmp_path, f"id: s1\nimage: img.png\naois: [{{id: a, rect: [0, 0, 1, 1]}}]\n{extra}\n")
+    with pytest.raises(ConfigError, match=message):
+        load_session(p)

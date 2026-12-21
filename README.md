@@ -27,7 +27,7 @@ Session data goes to `~/Documents/tobii_adapt/sessions/<participant>_<time>/`
 |---|---|
 | `meta.json` | App version, settings, screen, tracker, calibration, Pro Lab info and errors |
 | `gaze.csv` | Every gaze sample, with the stimulus and hint on screen at the time |
-| `events.csv` | Stimulus start/end, AOI enter/exit with dwell, hint show/hide, displayed media, keys |
+| `events.csv` | Stimulus start/end, AOI enter/exit with dwell, hint show/hide, displayed media, keys; with a metric also every fixation, saccade and the final score (`metric_result`) |
 | `media/` | The exact screen images shown (also uploaded to Pro Lab) |
 | `config/` | Copies of the session and stimulus YAML files used |
 
@@ -57,6 +57,34 @@ hints:
 
 Use `--debug` with the mouse source to check that AOIs line up with the image.
 `tools/make_example_stimulus.py` shows how the example was generated.
+
+Session files directly in `stimuli/` appear in the launcher's *Session* list under their `title`.
+
+### Gaze score and feedback box
+
+A stimulus can also score how strictly the saccades follow the horizontal and
+vertical directions (example: `stimuli/divergence/`, session `divergence.yaml`):
+
+```yaml
+metrics:                                    # at most one per stimulus so far
+  - id: axis_alignment
+    type: saccade_alignment
+    aoi: field                              # only saccades within this AOI count
+    min_saccade_deg: 1.5                    # shorter ones are ignored
+    window: null                            # N: only the last N saccades
+feedback:                                   # optional; shown when the stimulus ends, SPACE continues
+  box: [0.70, 0.36, 0.28, 0.41]
+  text: "Score: {score}, horizontal {horizontal} %, vertical {vertical} %, n = {n}"
+```
+
+1 means purely horizontal/vertical, 0 purely diagonal, and **random looking gives about 0.5**.
+Horizontal scanning alone already gives 1, so read the score together with the shares
+(random looking: 25 % horizontal, 25 % vertical, 50 % oblique).
+While the feedback box is shown, gaze is logged (marked `feedback`) but not scored.
+
+The detection works in degrees of visual angle. Set `viewing_distance_cm` in the session
+file (default 65); the screen width comes from the tracker's display setup, or from the
+monitor. `meta.json` records the values used (`visual_angle`).
 
 ## On the lab PC
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import shutil
 from dataclasses import asdict
 
@@ -20,6 +21,8 @@ from .ui.render import render_session
 
 log = logging.getLogger(__name__)
 
+FALLBACK_WIDTH_MM = 527.0  # 24" 16:9 screen
+
 
 def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
     """Set up a run. Shows an error and returns None if anything fails."""
@@ -33,6 +36,9 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
         screen_w = round(screen.geometry().width() * dpr)
         screen_h = round(screen.geometry().height() * dpr)
 
+        width_mm, width_from = _screen_width_mm(source, screen)
+        px_per_deg = session.viewing_distance_cm * 10 * math.tan(math.radians(1)) * screen_w / width_mm
+
         datalog = SessionLog(paths.sessions_dir(), cfg.participant)
         datalog.meta.update({
             "config": asdict(cfg),
@@ -40,7 +46,9 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
                         "stimuli": [s.id for s in session.stimuli]},
             "screen": {"name": screen.name(), "width_px": screen_w, "height_px": screen_h,
                        "device_pixel_ratio": dpr, "refresh_hz": screen.refreshRate()},
-            "gaze_source": source.info(),
+            "visual_angle": {"screen_width_mm": round(width_mm, 1), "width_from": width_from,
+                             "viewing_distance_cm": session.viewing_distance_cm, "px_per_deg": round(px_per_deg, 2)},
+            "gaze_source": {**source.info(), "fixation_velocity_deg_s": source.fixation_velocity_deg_s},
         })
         _copy_config(session, datalog)
         datalog.write_meta()
@@ -69,7 +77,8 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
         datalog.write_meta()
         progress.close()
 
-        return ExperimentWindow(session, states, source, recorder, datalog, screen, cfg.calibrate, cfg.debug)
+        return ExperimentWindow(session, states, source, recorder, datalog, screen, cfg.calibrate, cfg.debug,
+                                px_per_deg)
     except Exception as e:  # noqa: BLE001
         log.exception("Setup failed")
         for cleanup in (recorder and recorder.close, source and source.stop):
@@ -83,6 +92,15 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
             datalog.close()
         QMessageBox.critical(None, "Could not start", str(e))
         return None
+
+
+def _screen_width_mm(source, screen) -> tuple[float, str]:
+    """Best available physical screen width; monitors sometimes report nonsense, hence the range check."""
+    for width, name in ((source.display_width_mm(), "tracker display setup"),
+                        (screen.physicalSize().width(), "monitor")):
+        if width and 200 <= width <= 2000:
+            return float(width), name
+    return FALLBACK_WIDTH_MM, "fallback (24-inch screen assumed)"
 
 
 def _copy_config(session, datalog: SessionLog) -> None:

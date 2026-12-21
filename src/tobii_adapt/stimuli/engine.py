@@ -1,4 +1,4 @@
-"""Real-time gaze logic for one stimulus: AOI dwell tracking and hint triggers.
+"""Real-time gaze logic for one stimulus: AOI dwell tracking, gaze metrics and hint triggers.
 
 Pure Python, no Qt, driven only by sample timestamps, so it can be unit-tested
 and replayed deterministically.
@@ -16,6 +16,9 @@ Dwell rules
   ``once: false`` it is re-armed after gaze has properly left the AOI.
 * Only one hint is visible at a time; a new one replaces the current one.
 * A ``final`` hint (e.g. game over) disarms all hints once it is shown.
+
+Metrics (see saccades.py) get the same samples. They report events but do not
+trigger hints yet.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from dataclasses import dataclass, field
 from ..gaze.base import GazeSample
 from .layout import Layout
 from .model import Aoi, Hint, Stimulus
+from .saccades import DEFAULT_VELOCITY_DEG_S, Fixation, SaccadeAlignment
 
 MAX_STEP_US = 50_000
 
@@ -32,8 +36,8 @@ MAX_STEP_US = 50_000
 @dataclass(frozen=True)
 class Event:
     t_us: int
-    kind: str  # aoi_enter | aoi_exit | hint_show | hint_hide
-    target: str  # AOI or hint id
+    kind: str  # aoi_enter | aoi_exit | hint_show | hint_hide | fixation | saccade | metric_result
+    target: str  # AOI, hint or metric id
     detail: dict = field(default_factory=dict)
 
 
@@ -88,12 +92,17 @@ class AoiTracker:
 
 
 class GazeEngine:
-    def __init__(self, stimulus: Stimulus, layout: Layout) -> None:
+    def __init__(self, stimulus: Stimulus, layout: Layout, px_per_deg: float = 40.0,
+                 velocity_deg_s: float = DEFAULT_VELOCITY_DEG_S) -> None:
         self.stimulus = stimulus
         self.layout = layout
         self.trackers = {
             a.id: AoiTracker(a, int((stimulus.grace_ms if a.grace_ms is None else a.grace_ms) * 1000))
             for a in stimulus.aois
+        }
+        self.metrics = {
+            m.id: SaccadeAlignment(self._inside(m.aoi), px_per_deg, velocity_deg_s, m.min_saccade_deg, m.window)
+            for m in stimulus.metrics
         }
         self.armed = {h.id: True for h in stimulus.hints}
         self.ended = False  # set once a final hint has been shown
@@ -108,6 +117,9 @@ class GazeEngine:
         for tracker in self.trackers.values():
             hit = tracker.aoi.contains(u, v) if s.valid else None
             events += tracker.update(s.t_us, hit)
+        for mid, metric in self.metrics.items():
+            found = metric.update(s.t_us, s.x * self.layout.screen_w, s.y * self.layout.screen_h, s.valid)
+            events += self._metric_events(mid, found)
 
         # Re-arm repeatable hints once gaze has left their AOI.
         for h in self.stimulus.hints:
@@ -138,10 +150,30 @@ class GazeEngine:
         events: list[Event] = []
         for tracker in self.trackers.values():
             events += tracker.finish(t)
+        for mid, metric in self.metrics.items():
+            events += self._metric_events(mid, metric.finish())
+            events.append(Event(t, "metric_result", mid, metric.result()))
         if self.current_hint:
             events.append(Event(t, "hint_hide", self.current_hint.id, {"reason": "stimulus_end"}))
             self.current_hint = None
         return events
+
+    def _inside(self, aoi_id: str):
+        aoi, layout = self.stimulus.aoi(aoi_id), self.layout
+        return lambda x, y: aoi.contains(*layout.screen_norm_to_image(x / layout.screen_w, y / layout.screen_h))
+
+    def _metric_events(self, mid: str, found: list) -> list[Event]:
+        """Positions are in screen pixels, angles in degrees (0 = right, 90 = up)."""
+        out = []
+        for f in found:
+            if isinstance(f, Fixation):
+                out.append(Event(f.start_us, "fixation", mid, {
+                    "duration_ms": round((f.end_us - f.start_us) / 1000, 1), "x_px": round(f.x, 1), "y_px": round(f.y, 1)}))
+            else:
+                out.append(Event(f.start.end_us, "saccade", mid, {
+                    "angle_deg": round(f.angle_deg, 1), "length_deg": round(f.length_deg, 2),
+                    "counted": f.counted, "rejected": f.rejected}))
+        return out
 
     def _show(self, h: Hint, t: int, detail: dict) -> list[Event]:
         events = []

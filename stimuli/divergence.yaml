@@ -1,0 +1,26 @@
+# Session: is the vector field divergence-free? Shows the axis-alignment score
+# of the saccades after each field (metrics/feedback in the stimulus files).
+# Background: Klein, Viiri, Mozaffari, Dengel & Kuhn (2018), Phys. Rev. Phys.
+# Educ. Res. 14, 010116; Klein, Viiri & Kuhn (2019), ibid. 15, 010126.
+
+title: Divergenz von Vektorfeldern
+
+background: "#FFFFFF"
+
+# Distance eye - screen. Together with the screen width it converts pixels to
+# degrees of visual angle, which the saccade detection needs.
+viewing_distance_cm: 65
+
+defaults:
+  advance: key
+
+hint_style:
+  background: "#F2F5F9"
+  border: "#5B6B7F"
+  text_color: "#1A1A1A"
+  font_size: 0.026  # fraction of screen height
+
+stimuli:
+  - divergence/field_a   # div F != 0
+  - divergence/field_b   # div F != 0
+  - divergence/field_c   # div F = 0

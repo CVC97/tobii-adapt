@@ -49,11 +49,25 @@ class Hint:
     id: str
     text: str
     box: tuple[float, float, float, float]  # x, y, w, h, image-normalized
-    aoi: str  # AOI whose dwell triggers this hint
+    aoi: str = ""  # AOI whose dwell triggers this hint (unused for a stimulus' feedback box)
     dwell_ms: float = 500.0
     once: bool = True  # if False, the hint can fire again after gaze has left the AOI
     hide_after_s: float | None = None  # None: stays until the stimulus ends or another hint replaces it
     final: bool = False  # once shown, no other hint can fire for the rest of the stimulus (e.g. game over)
+
+
+@dataclass(frozen=True)
+class Metric:
+    """A gaze score computed while the stimulus is shown. See saccades.py."""
+
+    id: str
+    aoi: str  # only saccades within this AOI count
+    type: str = "saccade_alignment"
+    min_saccade_deg: float = 1.5  # shorter ones are ignored: noise dominates their direction
+    window: int | None = None  # score over the last N saccades; None: all of this stimulus
+
+
+FEEDBACK_ID = "feedback"  # state name of the feedback box, next to the hint ids
 
 
 @dataclass(frozen=True)
@@ -66,6 +80,8 @@ class Stimulus:
     advance: str = "key"  # "key": participant presses space; or a duration via advance_after_s
     advance_after_s: float | None = None
     grace_ms: float = 150.0  # gaze may leave an AOI this long without breaking the dwell
+    metrics: tuple[Metric, ...] = ()
+    feedback: Hint | None = None  # box shown when the stimulus ends; SPACE then continues
 
     def aoi(self, aoi_id: str) -> Aoi:
         for a in self.aois:
@@ -89,6 +105,7 @@ class Session:
     stimuli: tuple[Stimulus, ...]
     background: str = "#FFFFFF"
     hint_style: HintStyle = field(default_factory=HintStyle)
+    viewing_distance_cm: float = 65.0  # converts pixels to degrees of visual angle
 
 
 # -- loading -------------------------------------------------------------------
@@ -114,7 +131,17 @@ def load_session(path: str | Path) -> Session:
         stimuli=stimuli,
         background=str(data.get("background", "#FFFFFF")),
         hint_style=style,
+        viewing_distance_cm=float(data.get("viewing_distance_cm", 65.0)),
     )
+
+
+def session_title(path: str | Path) -> str:
+    """Title for the start dialog. Does not check the stimuli; falls back to the file name."""
+    path = Path(path)
+    try:
+        return str(_read_yaml(path).get("title", path.stem))
+    except (ConfigError, OSError, yaml.YAMLError):
+        return path.stem
 
 
 def load_stimulus(folder: Path, defaults: dict | None = None) -> Stimulus:
@@ -170,6 +197,31 @@ def load_stimulus(folder: Path, defaults: dict | None = None) -> Stimulus:
     hint_ids = [h.id for h in hints]
     if len(set(hint_ids)) != len(hint_ids):
         raise ConfigError(f"{where}: duplicate hint ids")
+    if FEEDBACK_ID in hint_ids:
+        raise ConfigError(f"{where}: hint id {FEEDBACK_ID!r} is reserved")
+
+    metrics = []
+    for i, m in enumerate(data.get("metrics") or []):
+        w = f"{where}: metrics[{i}]"
+        aoi_id = _req(m, "aoi", w)
+        if aoi_id not in aoi_ids:
+            raise ConfigError(f"{w}: AOI {aoi_id!r} is not defined (have {aoi_ids})")
+        mtype = m.get("type", "saccade_alignment")
+        if mtype != "saccade_alignment":
+            raise ConfigError(f"{w}: unknown type {mtype!r} (have 'saccade_alignment')")
+        window = m.get("window")
+        if window is not None and int(window) < 1:
+            raise ConfigError(f"{w}: window must be at least 1, or null for all saccades")
+        metrics.append(Metric(str(_req(m, "id", w)), aoi_id, mtype, float(m.get("min_saccade_deg", 1.5)),
+                              None if window is None else int(window)))
+    if len(metrics) > 1:
+        raise ConfigError(f"{where}: only one metric per stimulus is supported so far")
+
+    feedback = None
+    if data.get("feedback"):
+        w = f"{where}: feedback"
+        fb = data["feedback"]
+        feedback = Hint(FEEDBACK_ID, str(_req(fb, "text", w)).strip(), tuple(_floats(_req(fb, "box", w), 4, w + ".box")))
 
     advance = data.get("advance", defaults.get("advance", "key"))
     advance_after_s = None
@@ -188,6 +240,8 @@ def load_stimulus(folder: Path, defaults: dict | None = None) -> Stimulus:
         advance=advance,
         advance_after_s=advance_after_s,
         grace_ms=float(data.get("grace_ms", defaults.get("grace_ms", 150))),
+        metrics=tuple(metrics),
+        feedback=feedback,
     )
 
 

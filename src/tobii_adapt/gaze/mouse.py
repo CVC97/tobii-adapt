@@ -10,6 +10,9 @@ from .base import GazeSample, GazeSource
 
 class MouseSource(GazeSource):
     name = "mouse"
+    # A mouse is noise-free but much slower than a saccade: with the eye threshold,
+    # moving from one arrow to the next would look like one long fixation.
+    fixation_velocity_deg_s = 5.0
 
     def __init__(self, rate_hz: float = 120.0) -> None:
         super().__init__()

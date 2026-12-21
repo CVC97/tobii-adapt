@@ -40,6 +40,9 @@ class TobiiSource(GazeSource):
         # Same clock as GazeData.system_time_stamp.
         return self._tr.get_system_time_stamp()
 
+    def display_width_mm(self) -> float | None:
+        return self.tracker.get_display_area().width  # from the display setup in Eye Tracker Manager
+
     @property
     def can_calibrate(self) -> bool:
         return True

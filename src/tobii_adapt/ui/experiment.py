@@ -1,7 +1,12 @@
 """The full-screen experiment window: calibration -> ready -> stimuli -> end.
 
 Keys (operator):
-    SPACE   start recording / next stimulus (if the stimulus advances by key)
+    SPACE   start recording / end the stimulus (if it advances by key)
+
+A stimulus with a ``feedback`` box has a second phase: when it ends, its AOIs
+and metrics are frozen and the box (e.g. the score) is shown until SPACE.
+Gaze is still logged then, marked "feedback", but no longer evaluated.
+
     D       toggle the debug overlay (AOIs, gaze, dwell times); logged
     Esc     calibration: abort; stimuli: press twice within 2 s to abort the session
 """
@@ -16,8 +21,8 @@ from PySide6.QtWidgets import QWidget
 
 from ..datalog import SessionLog
 from ..gaze import GazeSource
-from ..stimuli import Event, GazeEngine, Session
-from .render import RenderedState, hint_text, is_live, render_live_hint
+from ..stimuli import FEEDBACK_ID, Event, GazeEngine, Session
+from .render import RenderedState, hint_text, is_live, live_values, render_live_hint
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +32,8 @@ ABORT_WINDOW_US = 2_000_000
 
 class ExperimentWindow(QWidget):
     def __init__(self, session: Session, states: dict[tuple[str, str], RenderedState], source: GazeSource,
-                 recorder, datalog: SessionLog, screen, calibrate: bool, debug: bool) -> None:
+                 recorder, datalog: SessionLog, screen, calibrate: bool, debug: bool,
+                 px_per_deg: float) -> None:
         super().__init__()
         self.session = session
         self.states = states
@@ -36,6 +42,7 @@ class ExperimentWindow(QWidget):
         self.log = datalog
         self.screen_ = screen
         self.debug = debug
+        self.px_per_deg = px_per_deg
         self.screen_w, self.screen_h = next(iter(states.values())).layout.screen_w, next(iter(states.values())).layout.screen_h
 
         self.mode = "ready"
@@ -44,7 +51,8 @@ class ExperimentWindow(QWidget):
         self.index = -1
         self.engine: GazeEngine | None = None
         self.current: RenderedState | None = None
-        self.live_image = None  # hint with {time} filled in, painted instead of current.image
+        self.live_image = None  # box with live values filled in, painted instead of current.image
+        self.frozen_t: int | None = None  # set while the feedback box is shown
         self.stim_t0 = 0
         self.onset_t: int | None = None  # first display of the current stimulus (Tobii clock, µs)
         self.esc_t = 0
@@ -117,7 +125,8 @@ class ExperimentWindow(QWidget):
         self.index = i
         stim = self.session.stimuli[i]
         base = self.states[(stim.id, "")]
-        self.engine = GazeEngine(stim, base.layout)
+        self.engine = GazeEngine(stim, base.layout, self.px_per_deg, self.source.fixation_velocity_deg_s)
+        self.frozen_t = None
         self.current = None
         self.live_image = None
         self.onset_t = None
@@ -127,11 +136,24 @@ class ExperimentWindow(QWidget):
         self._sync_display()
 
     def _end_stimulus(self, reason: str) -> None:
-        t = self.source.now_us()
-        stim = self.session.stimuli[self.index]
+        """Freeze the evaluation. Shows the feedback box if there is one, otherwise moves on."""
         self._process_new_samples()
+        t = self.source.now_us()
         for ev in self.engine.finish(t):
             self._handle(ev)
+        if self.session.stimuli[self.index].feedback:
+            self.frozen_t = t
+            stim_id = self.session.stimuli[self.index].id
+            self.log.event(t, "feedback_start", stim_id, stim_id, {"reason": reason})
+            self.recorder.event(t, "FeedbackStart", stim_id)
+            self._sync_display()
+        else:
+            self._next_stimulus(reason)
+
+    def _next_stimulus(self, reason: str) -> None:
+        self._process_new_samples()
+        t = self.source.now_us()
+        stim = self.session.stimuli[self.index]
         self.log.event(t, "stimulus_end", stim.id, stim.id, {"reason": reason})
         self.recorder.event(t, "StimulusEnd", stim.id)
         if self.index + 1 < len(self.session.stimuli):
@@ -163,6 +185,8 @@ class ExperimentWindow(QWidget):
         if self.mode != "stimulus":
             return
         self._process_new_samples()
+        if self.frozen_t is not None:
+            return  # feedback box: only SPACE continues
         now = self.source.now_us()
         for ev in self.engine.tick(now):
             self._handle(ev)
@@ -176,6 +200,9 @@ class ExperimentWindow(QWidget):
     def _process_new_samples(self) -> None:
         stim_id = self.session.stimuli[self.index].id
         for s in self.source.drain():
+            if self.frozen_t is not None:
+                self.log.gaze(s, stim_id, FEEDBACK_ID)
+                continue
             hint = self.engine.current_hint
             self.log.gaze(s, stim_id, hint.id if hint else "")
             for ev in self.engine.process(s):
@@ -191,11 +218,14 @@ class ExperimentWindow(QWidget):
             self.recorder.event(ev.t_us, "HintShown", f"{stim_id}/{ev.target} after {detail['time_s']:.3f} s")
         elif ev.kind == "hint_hide":
             self.recorder.event(ev.t_us, "HintHidden", f"{stim_id}/{ev.target} ({ev.detail.get('reason', '')})")
+        elif ev.kind == "metric_result":
+            self.recorder.event(ev.t_us, "MetricResult", f"{stim_id}/{ev.target} "
+                                + " ".join(f"{k}={v}" for k, v in ev.detail.items()))
 
     def _sync_display(self) -> None:
-        """Show the state matching the engine (stimulus with or without hint), if it changed."""
+        """Show the state matching the engine (stimulus alone, with hint or with feedback), if it changed."""
         stim = self.session.stimuli[self.index]
-        hint = self.engine.current_hint
+        hint = self.engine.current_hint if self.frozen_t is None else stim.feedback
         state = self.states[(stim.id, hint.id if hint else "")]
         if state is self.current:
             return
@@ -204,9 +234,11 @@ class ExperimentWindow(QWidget):
         self.live_image = None
         if is_live(hint):
             base = self.states[(stim.id, "")]
-            time_s = self._elapsed_s(self.engine.hint_shown_t)
-            self.live_image = render_live_hint(base.image, hint, base.layout, self.session.hint_style, time_s)
-            detail = {"live_text": hint_text(hint, time_s)}
+            shown_t = self.engine.hint_shown_t if self.frozen_t is None else self.frozen_t
+            metric = next(iter(self.engine.metrics.values()), None)
+            values = live_values(self._elapsed_s(shown_t), metric and metric.result())
+            self.live_image = render_live_hint(base.image, hint, base.layout, self.session.hint_style, values)
+            detail = {"live_text": hint_text(hint, values)}
         self.repaint()  # paint now, so the timestamp below is close to the actual screen change
         t = self.source.now_us()
         if self.onset_t is None:
@@ -220,6 +252,8 @@ class ExperimentWindow(QWidget):
 
     # -- input ---------------------------------------------------------------
     def keyPressEvent(self, e) -> None:
+        if e.isAutoRepeat():
+            return  # a key held down must not skip the feedback box or count as a second Esc
         key = e.key()
         if self.mode == "calibration" and self.calibration:
             self.calibration.key(key)
@@ -235,7 +269,10 @@ class ExperimentWindow(QWidget):
                 self.close()
         elif self.mode == "stimulus":
             now = self.source.now_us()
-            if key == Qt.Key.Key_Space and self.session.stimuli[self.index].advance == "key":
+            if key == Qt.Key.Key_Space and self.frozen_t is not None:
+                self.log.event(now, "key", "space", self.session.stimuli[self.index].id)
+                self._next_stimulus("key")
+            elif key == Qt.Key.Key_Space and self.session.stimuli[self.index].advance == "key":
                 self.log.event(now, "key", "space", self.session.stimuli[self.index].id)
                 self._end_stimulus("key")
             elif key == Qt.Key.Key_Escape:
@@ -294,6 +331,8 @@ class ExperimentWindow(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolygon(poly)
             p.drawText(poly.boundingRect().topLeft() + QPointF(4, -4), f"{aid}  {tr.dwell_us / 1000:.0f} ms")
+        for metric in self.engine.metrics.values():
+            self._paint_metric(p, metric, sx, sy, h)
         s = self.engine.last_sample
         if s and s.valid:
             p.setPen(QPen(QColor("#D55E00"), 2))
@@ -301,3 +340,15 @@ class ExperimentWindow(QWidget):
             p.drawEllipse(QPointF(s.x * w, s.y * h), 12, 12)
         p.setPen(QColor("#D55E00"))
         p.drawText(QPointF(10, h - 10), "DEBUG OVERLAY (D to hide) - not part of the recorded media")
+
+    @staticmethod
+    def _paint_metric(p: QPainter, metric, sx: float, sy: float, h: int) -> None:
+        """Latest saccades (solid green: counted, dashed grey: ignored) and the running score."""
+        for sac in metric.recent:
+            p.setPen(QPen(QColor("#009E73"), 2.5) if sac.counted else QPen(QColor("#999999"), 1.5, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(sac.start.x * sx, sac.start.y * sy), QPointF(sac.end.x * sx, sac.end.y * sy))
+        r = live_values(0, metric.result())
+        p.setPen(QColor("#D55E00"))
+        p.drawText(QPointF(10, h - 10 - 1.5 * p.font().pixelSize()),
+                   f"score {r.get('score', '--')}  n={r['n']}  horizontal {r.get('horizontal', '--')} %  "
+                   f"vertical {r.get('vertical', '--')} %  oblique {r.get('oblique', '--')} %")

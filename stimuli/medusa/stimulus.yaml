@@ -12,12 +12,15 @@
 # Medusa_A6.png = Medusa_A.png with the face in the shield replaced by Perseus' head
 # from a ChatGPT version (mirrored, winged helmet, contrast matched to the old face;
 # changed pixels only within x 1306-1340, y 525-572, inside the shield rim).
+# Medusa_A6_glow.png = Medusa and Perseus from Medusa_A6.png in front of the background of
+# the ChatGPT version "Medusa Archer Among Ruins" (light rays through the clouds, brighter
+# fog). Medusa is not relit; Perseus is brightened by ~5/255 to match the fog.
 # Eyes and shield sit at the same pixels as in Medusa3.png, so the AOIs carry over.
 # Rough scale: on a 24" 1920x1080 screen at 65 cm, 1 deg of visual angle
 # is ~36 image px (~0.022 of image width).
 
 id: medusa
-image: Medusa_A6.png
+image: Medusa_A6_glow.png
 
 # How the stimulus ends: "key" (operator/participant presses SPACE) or {after_s: 60}
 advance: key
@@ -29,7 +32,7 @@ aois:
   - id: medusa_eyes
     rect: [0.4516, 0.2922, 0.0766, 0.0691]
     color: "#D55E00"
-    grace_ms: 1000
+    grace_ms: 2000
 
   # Round bronze shield held by Perseus. Rim: x 1298-1351, y 521-576 px,
   # centre (1324.5, 548.5), radius ~27 px. AOI: circle (16-gon) of radius 40 px,

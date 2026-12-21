@@ -157,5 +157,5 @@ def test_hint_text_time_placeholder():
     render = pytest.importorskip("tobii_adapt.ui.render")
     h = Hint("h", "You lasted {time} s.", (0, 0, 0.1, 0.1), "box")
     assert render.hint_text(h) == "You lasted -- s."
-    assert render.hint_text(h, 12.345) == "You lasted 12.3 s."
+    assert render.hint_text(h, render.live_values(12.345)) == "You lasted 12.3 s."
     assert render.is_live(h) and not render.is_live(hint()) and not render.is_live(None)

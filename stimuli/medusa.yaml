@@ -1,7 +1,7 @@
 # A session: the stimuli shown, in order, plus shared settings.
 # Each entry is a folder next to this file containing stimulus.yaml.
 
-title: Example session
+title: Medusa
 
 background: "#FFFFFF"
 
