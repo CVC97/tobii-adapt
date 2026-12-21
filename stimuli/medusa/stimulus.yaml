@@ -52,7 +52,7 @@ hints:
     box: [0.03, 0.78, 0.36, 0.17]
     trigger:
       aoi: medusa_eyes
-      dwell_ms: 200      # about one short fixation; a saccade passing through (~30-50 ms) does not count
+      dwell_ms: 100      # about one short fixation; a saccade passing through (~30-50 ms) does not count
     once: true
     final: true
 
@@ -62,6 +62,6 @@ hints:
     box: [0.03, 0.78, 0.36, 0.17]
     trigger:
       aoi: perseus_shield
-      dwell_ms: 1000     # several consecutive fixations: deliberate inspection, not a passing glance
+      dwell_ms: 2000     # several consecutive fixations: deliberate inspection, not a passing glance
     once: true
     final: true
