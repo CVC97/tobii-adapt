@@ -6,11 +6,7 @@ and replayed deterministically.
 Dwell rules
 -----------
 * Gaze in an AOI accumulates dwell time (sample-to-sample time, capped at
-  ``max_step_us`` so dropped samples do not count as long dwell).
-* With ``tolerance_px`` (inaccurate gaze, e.g. webcam) an AOI counts as this
-  much wider on every side. Metrics always use the exact AOI.
-* With a ``smoother`` (jittery gaze, see smoothing.py) dwell uses the smoothed
-  gaze. Metrics always use the raw gaze.
+  MAX_STEP_US so dropped samples do not count as long dwell).
 * Gaze may leave the AOI for up to ``grace_ms`` (noise, small saccades)
   without resetting the dwell. Time spent outside does not count. An AOI
   may set its own ``grace_ms``; otherwise the stimulus-wide value applies.
@@ -41,14 +37,12 @@ can be compared on who would have needed the hint. AOI hints ignore the mode.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 
 from ..gaze.base import GazeSample
 from .layout import Layout
 from .model import Aoi, Hint, Metric, Stimulus
 from .saccades import DEFAULT_VELOCITY_DEG_S, AxisSaccades, Fixation, SaccadeAlignment
-from .smoothing import GazeSmoother
 
 MAX_STEP_US = 50_000
 
@@ -73,9 +67,8 @@ class ScheduledHint:
 class AoiTracker:
     OUTSIDE, INSIDE, LEAVING = "outside", "inside", "leaving"
 
-    def __init__(self, aoi: Aoi, grace_us: int, max_step_us: int = MAX_STEP_US) -> None:
+    def __init__(self, aoi: Aoi, grace_us: int) -> None:
         self.aoi = aoi
-        self.max_step_us = max_step_us
         self.grace_us = grace_us
         self.state = self.OUTSIDE
         self.dwell_us = 0
@@ -85,7 +78,7 @@ class AoiTracker:
 
     def update(self, t: int, hit: bool | None) -> list[Event]:
         """hit=None means the sample was invalid."""
-        dt = 0 if self._last_t is None else max(0, min(t - self._last_t, self.max_step_us))
+        dt = 0 if self._last_t is None else max(0, min(t - self._last_t, MAX_STEP_US))
         self._last_t = t
         if hit is None:
             return []
@@ -123,24 +116,20 @@ class AoiTracker:
 
 class GazeEngine:
     def __init__(self, stimulus: Stimulus, layout: Layout, px_per_deg: float = 40.0,
-                 velocity_deg_s: float = DEFAULT_VELOCITY_DEG_S, tolerance_px: float = 0.0,
-                 max_step_us: int = MAX_STEP_US, smoother: GazeSmoother | None = None,
+                 velocity_deg_s: float = DEFAULT_VELOCITY_DEG_S,
                  hint_mode: str = "adaptive", schedule: tuple[ScheduledHint, ...] = ()) -> None:
         if hint_mode not in ("adaptive", "yoked", "none"):
             raise ValueError(f"unknown hint mode {hint_mode!r}")
         self.stimulus = stimulus
         self.layout = layout
-        self.tolerance_px = tolerance_px
-        self.smoother = smoother
         self.trackers = {
-            a.id: AoiTracker(a, int((stimulus.grace_ms if a.grace_ms is None else a.grace_ms) * 1000), max_step_us)
+            a.id: AoiTracker(a, int((stimulus.grace_ms if a.grace_ms is None else a.grace_ms) * 1000))
             for a in stimulus.aois
         }
         self.metrics = {m.id: self._make_metric(m, px_per_deg, velocity_deg_s) for m in stimulus.metrics}
         self.hint_mode = hint_mode
         self.schedule = list(schedule) if hint_mode == "yoked" else []
         self.onset_us: int | None = None  # set when the stimulus is on screen; earlier gaze is not evaluated
-        self.max_step_us = max_step_us
         self.valid_us = 0  # time with valid gaze since onset
         self.decisions: dict[str, dict] = {}  # hint id -> result of the check
         self._last_t: int | None = None
@@ -152,15 +141,16 @@ class GazeEngine:
         self.last_sample: GazeSample | None = None
 
     def process(self, s: GazeSample) -> list[Event]:
-        g = self.last_sample = self.smoother(s) if self.smoother else s
+        self.last_sample = s
         events: list[Event] = []
         if self.onset_us is not None and s.t_us < self.onset_us:
             return events
         if s.valid and self._last_t is not None:
-            self.valid_us += max(0, min(s.t_us - self._last_t, self.max_step_us))
+            self.valid_us += max(0, min(s.t_us - self._last_t, MAX_STEP_US))
         self._last_t = s.t_us
+        u, v = self.layout.screen_norm_to_image(s.x, s.y) if s.valid else (0.0, 0.0)
         for tracker in self.trackers.values():
-            hit = self._hit(tracker.aoi, g) if g.valid else None
+            hit = tracker.aoi.contains(u, v) if s.valid else None
             events += tracker.update(s.t_us, hit)
         for mid, metric in self.metrics.items():
             found = metric.update(s.t_us, s.x * self.layout.screen_w, s.y * self.layout.screen_h, s.valid)
@@ -233,15 +223,6 @@ class GazeEngine:
                                 m.min_saccade_deg, m.window)
         return SaccadeAlignment(self._inside(m.aoi), px_per_deg, velocity_deg_s, m.min_saccade_deg, m.window)
 
-    def _hit(self, aoi: Aoi, s: GazeSample) -> bool:
-        if aoi.contains(*self.layout.screen_norm_to_image(s.x, s.y)):
-            return True
-        if self.tolerance_px <= 0:
-            return False
-        pts = [self.layout.image_to_screen_px(u, v) for u, v in aoi.polygon]
-        p = (s.x * self.layout.screen_w, s.y * self.layout.screen_h)
-        return any(_distance(p, a, b) <= self.tolerance_px for a, b in zip(pts, pts[1:] + pts[:1]))
-
     def _inside(self, aoi_id: str):
         aoi, layout = self.stimulus.aoi(aoi_id), self.layout
         return lambda x, y: aoi.contains(*layout.screen_norm_to_image(x / layout.screen_w, y / layout.screen_h))
@@ -271,11 +252,3 @@ class GazeEngine:
         self._hide_t = hide_t
         events.append(Event(t, "hint_show", h.id, detail))
         return events
-
-
-def _distance(p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
-    """From point p to the line segment a-b."""
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    length2 = dx * dx + dy * dy
-    k = 0.0 if length2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2))
-    return math.hypot(p[0] - a[0] - k * dx, p[1] - a[1] - k * dy)

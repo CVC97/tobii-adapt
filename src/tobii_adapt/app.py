@@ -29,9 +29,6 @@ def prepare_run(cfg: RunConfig) -> ExperimentWindow | None:
     source = recorder = datalog = None
     try:
         session = load_session(cfg.session_path)
-        if cfg.source == "webcam" and any(s.metrics for s in session.stimuli):
-            raise ValueError(f"\"{session.title}\" scores eye movements. A webcam is too inaccurate for that; "
-                             "please use an eye tracker.")
         source = make_source(cfg.source, path=cfg.replay_path) if cfg.source == "replay" else make_source(cfg.source)
 
         plan = study.make_plan(session, cfg.group, paths.sessions_dir(), cfg.participant, source.name)

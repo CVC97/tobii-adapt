@@ -22,7 +22,7 @@ a = Analysis(
     datas=datas,
     binaries=binaries,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "eyetrax", "mediapipe", "cv2"],
+    excludes=["tkinter"],
 )
 pyz = PYZ(a.pure)
 exe = EXE(

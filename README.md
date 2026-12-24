@@ -33,26 +33,6 @@ Session data goes to `~/Documents/tobii_adapt/sessions/<participant>_<time>/`
 | `media/` | The exact screen images shown (also uploaded to Pro Lab) |
 | `config/` | Copies of the session and stimulus YAML files used |
 
-## Playing with a webcam (experimental)
-
-Medusa can be played with an ordinary webcam instead of an eye tracker. This is
-for fun, not for collecting data. It only works when run from source; the
-installed app does not include it.
-
-```bash
-uv sync --extra webcam
-uv run python -m tobii_adapt --source webcam     # or choose "Webcam" in the start dialog
-uv run python tools/webcam_accuracy.py           # optional: measure the accuracy (about a minute)
-```
-
-The calibration takes about 30 s. Light on your face and a still head matter
-most. Because webcam gaze is off by 1-3°, areas count as 2-3° wider on each side
-(press **D** to see them); the stimulus files are the same as for the eye tracker.
-A ring shows where the webcam thinks you are looking: an area counts as soon as the
-ring touches it. If the ring is clearly off, restart and calibrate again.
-Images are processed on your computer and never stored. On first use, the face
-model is downloaded from Google.
-
 ## The study: partial derivatives
 
 Two sessions, run one after the other with the **same participant ID**:
@@ -167,7 +147,7 @@ Each session:
 ## Releases and updates
 
 1. Bump `__version__` in `src/tobii_adapt/__init__.py`, then commit.
-2. `git tag v0.2.0 && git push --tags`
+2. `git tag v2.0.0 && git push --tags`
 3. GitHub Actions ([release.yml](.github/workflows/release.yml)) tests, builds and self-tests the app, builds the installer and publishes a release with `SHA256SUMS.txt`.
 
 At startup, the installed app checks for a newer release and offers to install it. It verifies the checksum, runs the installer silently and restarts.

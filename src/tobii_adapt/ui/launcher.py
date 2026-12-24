@@ -16,8 +16,7 @@ from .. import __version__, paths, updater
 from ..stimuli.model import is_adaptive, session_title
 from ..study import GROUPS
 
-SOURCES = [("tobii", "Tobii eye tracker"), ("webcam", "Webcam (for playing, inaccurate)"),
-           ("mouse", "Mouse (development)"), ("replay", "Replay a gaze.csv")]
+SOURCES = [("tobii", "Tobii eye tracker"), ("mouse", "Mouse (development)"), ("replay", "Replay a gaze.csv")]
 
 
 @dataclass
@@ -75,9 +74,8 @@ class Launcher(QDialog):
 
         self.source = QComboBox()
         for key, label in SOURCES:
-            if key != "webcam" or not paths.is_frozen():  # the installed app comes without webcam support
-                self.source.addItem(label, key)
-        self.source.setCurrentIndex(max(0, self.source.findData(cfg.source)))
+            self.source.addItem(label, key)
+        self.source.setCurrentIndex(self.source.findData(cfg.source))
         self.source.currentIndexChanged.connect(self._update_enabled)
         form.addRow("Gaze source", self.source)
 
@@ -180,8 +178,7 @@ class Launcher(QDialog):
     def _update_enabled(self) -> None:
         kind = self.source.currentData()
         self.replay_row.setEnabled(kind == "replay")
-        self.calibrate.setEnabled(kind == "tobii")  # a webcam always needs it
-        self.prolab.setEnabled(kind != "webcam")
+        self.calibrate.setEnabled(kind == "tobii")
 
     def _accept(self) -> None:
         pid = self.participant.text().strip()
@@ -200,7 +197,7 @@ class Launcher(QDialog):
             group=self.group.currentData() if self.group.isEnabled() else "",
             source=self.source.currentData(),
             replay_path=self.replay.text().strip(),
-            prolab=self.prolab.isChecked() and self.source.currentData() != "webcam",
+            prolab=self.prolab.isChecked(),
             calibrate=self.calibrate.isChecked() and self.source.currentData() == "tobii",
             screen=self.screen.currentData(),
             debug=self.debug.isChecked(),

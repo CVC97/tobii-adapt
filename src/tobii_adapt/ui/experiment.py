@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..datalog import SessionLog
 from ..gaze import GazeSource
-from ..stimuli import ANSWERS, FEEDBACK_ID, Event, GazeEngine, GazeSmoother, Session
+from ..stimuli import ANSWERS, FEEDBACK_ID, Event, GazeEngine, Session
 from ..study import Plan, write_schedule
 from .render import ANSWER, CROSS, RenderedState, answer_state, hint_text, is_live, live_values, render_live_hint
 
@@ -63,7 +63,6 @@ class ExperimentWindow(QWidget):
         self.engine: GazeEngine | None = None
         self.current: RenderedState | None = None
         self.live_image = None  # box with live values filled in, painted instead of current.image
-        self.painted_sample = None  # gaze sample shown by the ring
         self.phase = VIEW  # VIEW, or CROSS, FEEDBACK_ID, ANSWER
         self.phase_t = 0  # when the current phase's screen appeared (CROSS and ANSWER)
         self.answer = ""  # selected on the answer screen
@@ -79,7 +78,7 @@ class ExperimentWindow(QWidget):
         self.setWindowTitle("tobii_adapt")
         self.setStyleSheet("background: black;")
         self.setGeometry(screen.geometry())
-        if source.name in ("tobii", "webcam"):
+        if source.name == "tobii":
             self.setCursor(Qt.CursorShape.BlankCursor)
         if hasattr(source, "set_screen_geometry"):
             source.set_screen_geometry(screen.geometry())
@@ -89,22 +88,17 @@ class ExperimentWindow(QWidget):
         self.timer.setInterval(TICK_MS)
         self.timer.timeout.connect(self._tick)
 
-        if source.can_calibrate and (calibrate or source.requires_calibration):
+        if calibrate and source.can_calibrate:
             self._start_calibration()
         else:
             self._enter_ready()
 
     # -- phases --------------------------------------------------------------
     def _start_calibration(self) -> None:
+        from .calibration import Calibration
+
         self.mode = "calibration"
-        if self.source.name == "webcam":
-            from .webcam_calibration import WebcamCalibration
-
-            self.calibration = WebcamCalibration(self.source, self.screen_w, self.screen_h, self.px_per_deg)
-        else:
-            from .calibration import Calibration
-
-            self.calibration = Calibration(self.source.tracker)
+        self.calibration = Calibration(self.source.tracker)
         self.calibration.changed.connect(self.update)
         self.calibration.finished.connect(self._calibration_done)
         self.calibration.start()
@@ -148,13 +142,7 @@ class ExperimentWindow(QWidget):
         self.index = i
         stim = self.session.stimuli[i]
         base = self.states[(stim.id, "")]
-        src = self.source
-        smoother = None
-        if src.smoothing_s > 0:
-            smoother = GazeSmoother(int(src.smoothing_s * 1e6), src.smoothing_jump_deg * self.px_per_deg,
-                                    self.screen_w, self.screen_h)
-        self.engine = GazeEngine(stim, base.layout, self.px_per_deg, src.fixation_velocity_deg_s,
-                                 src.aoi_tolerance_deg * self.px_per_deg, src.max_step_us, smoother,
+        self.engine = GazeEngine(stim, base.layout, self.px_per_deg, self.source.fixation_velocity_deg_s,
                                  self.plan.hint_mode, self.plan.schedules.get(stim.id, ()))
         self.frozen_t = None
         self.current = None
@@ -256,10 +244,6 @@ class ExperimentWindow(QWidget):
         if self.mode != "stimulus":
             return
         self._process_new_samples()
-        if self.source.error:
-            self.log.event(self.source.now_us(), "aborted", "gaze_source", detail={"error": self.source.error})
-            self._enter_end(f"The gaze source failed:\n{self.source.error}\n\nPress Esc to close.")
-            return
         now = self.source.now_us()
         if self.phase == CROSS and now - self.phase_t >= self.session.fixation_cross_s * 1e6:
             self._start_view()
@@ -271,7 +255,7 @@ class ExperimentWindow(QWidget):
         stim = self.session.stimuli[self.index]
         if stim.advance == "time" and now - self.onset_t >= stim.advance_after_s * 1e6:
             self._end_stimulus("time")
-        elif self.debug or (self.source.show_gaze and self.engine.last_sample is not self.painted_sample):
+        elif self.debug:
             self.update()
 
     def _process_new_samples(self) -> None:
@@ -410,8 +394,6 @@ class ExperimentWindow(QWidget):
             return
         if self.mode == "stimulus" and self.current:
             p.drawImage(QRectF(0, 0, w, h), self.live_image or self.current.image)
-            if self.source.show_gaze:
-                self._paint_gaze_ring(p, w, h)
             if self.debug and self.phase in (VIEW, FEEDBACK_ID):
                 self._paint_debug(p, w, h)
             return
@@ -422,19 +404,6 @@ class ExperimentWindow(QWidget):
         p.setPen(QColor("#222222"))
         p.drawText(QRectF(w * 0.1, 0, w * 0.8, h), int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
                    self.message)
-
-    def _paint_gaze_ring(self, p: QPainter, w: int, h: int) -> None:
-        """An AOI counts as looked at when this ring touches it. Hidden while the eyes are not seen."""
-        s = self.painted_sample = self.engine.last_sample
-        if s is None or not s.valid or self.frozen_t is not None:
-            return
-        r = self.engine.tolerance_px * w / self.engine.layout.screen_w
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        # dark under light, to be visible on any picture
-        for color, width in ((QColor(0, 0, 0, 90), h / 200), (QColor(255, 255, 255, 170), h / 500)):
-            p.setPen(QPen(color, width))
-            p.drawEllipse(QPointF(s.x * w, s.y * h), r, r)
 
     def _paint_debug(self, p: QPainter, w: int, h: int) -> None:
         layout = self.engine.layout
@@ -450,13 +419,6 @@ class ExperimentWindow(QWidget):
             p.setPen(QPen(QColor(tr.aoi.color), 3 if active else 1.5, Qt.PenStyle.SolidLine if active else Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolygon(poly)
-            if self.engine.tolerance_px > 0:  # the area that counts: everything within this wide outline
-                wide = QColor(tr.aoi.color)
-                wide.setAlpha(50)
-                p.setPen(QPen(wide, 2 * self.engine.tolerance_px * sx, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                              Qt.PenJoinStyle.RoundJoin))
-                p.drawPolygon(poly)
-                p.setPen(QColor(tr.aoi.color))
             p.drawText(poly.boundingRect().topLeft() + QPointF(4, -4), f"{aid}  {tr.dwell_us / 1000:.0f} ms")
         for metric in self.engine.metrics.values():
             self._paint_metric(p, metric, sx, sy, h)

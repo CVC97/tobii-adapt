@@ -33,19 +33,10 @@ class ReplaySource(GazeSource):
 
     def _copy_settings(self, meta: dict) -> None:
         """Evaluate the gaze like the source it was recorded with."""
-        recorded_with = (meta.get("gaze_source") or {}).get("source")
-        if recorded_with == "mouse":
+        if (meta.get("gaze_source") or {}).get("source") == "mouse":
             from .mouse import MouseSource
 
             self.fixation_velocity_deg_s = MouseSource.fixation_velocity_deg_s
-        elif recorded_with == "webcam":
-            from .webcam import MIN_TOLERANCE_DEG, WebcamSource
-
-            self.max_step_us = WebcamSource.max_step_us
-            self.show_gaze = WebcamSource.show_gaze
-            self.smoothing_s = WebcamSource.smoothing_s
-            self.smoothing_jump_deg = WebcamSource.smoothing_jump_deg
-            self.aoi_tolerance_deg = (meta.get("calibration") or {}).get("aoi_tolerance_deg", MIN_TOLERANCE_DEG)
 
     def info(self) -> dict:
         return {"source": self.name, "path": str(self.path), "speed": self.speed, "n_samples": len(self._samples)}
